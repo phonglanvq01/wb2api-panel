@@ -14,6 +14,7 @@ import { post } from '../../lib/api'
 import { copyText } from '../../lib/clipboard'
 import { ago, fmtCredit, fmtLocalDateTime, fmtTok, timeMs, until } from '../../lib/format'
 import { toastError } from '../../lib/hooks'
+import { t } from '../../lib/i18n'
 import { KEY_STATUS, USAGE_KEY_ADMIN, adminCreditParts, fmtLimit, keyFormFrom, keyInput, keyStatus, limitRows, maskSecret } from '../../lib/keys'
 import { qk, useGroups, useHasProviderData, useKeys } from '../../lib/queries'
 import { WORKBUDDY_TARGETS, targetName } from '../../lib/targets'
@@ -260,7 +261,9 @@ function KeyRow({ k, onEdit, onShowGuide, onOpenUsage }: { k: ApiKey; onEdit: ()
         <UsageBlock title="累计" usage={k.used} limit={k.total_limit} />
         <div className="flex flex-col gap-1">
           <span className="text-xs text-muted">时间</span>
-          <span>到期：{expMs == null ? '不过期' : <>{fmtLocalDateTime(expMs)} <span className={k.expired ? 'text-warning' : 'text-muted'}>（{until(expMs)}）</span></>}</span>
+          <span>{expMs == null
+            ? t('到期：{0}', t('不过期'))
+            : <>{t('到期：{0}', fmtLocalDateTime(expMs))} <span className={k.expired ? 'text-warning' : 'text-muted'}>{t('（{0}）', until(expMs))}</span></>}</span>
           <span className="text-muted">最近使用：{ago(k.last_used_at) === '—' ? '还没用过' : ago(k.last_used_at)}</span>
           <span className="text-muted">创建于 {fmtLocalDateTime(timeMs(k.created_at) ?? 0)}</span>
         </div>

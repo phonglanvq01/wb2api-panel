@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        先在 [issue](https://github.com/yreidev/workbuddy2api-panel/issues?q=is%3Aissue) 里搜一下有没有人提过，提过的直接在那边补充。
+        先在 [issue](https://github.com/phonglanvq01/workbuddy2api-panel/issues?q=is%3Aissue) 里搜一下有没有人提过，提过的直接在那边补充。
 
   - type: checkboxes
     id: checks

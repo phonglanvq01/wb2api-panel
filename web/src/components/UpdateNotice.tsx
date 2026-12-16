@@ -14,17 +14,18 @@ import { Alert, Button, buttonVariants, Chip, Label, Link, ListBox, Modal, Progr
 import { post } from '../lib/api'
 import { fmtBytes, dateTime } from '../lib/format'
 import { toastError, useNow } from '../lib/hooks'
+import { t } from '../lib/i18n'
 import { qk, useVersion } from '../lib/queries'
 import {
   DISMISSED_UPDATE_KEY, SEEN_VERSION_KEY, dockerImageTag, inlineParts, isPrerelease, pickNotice, readStored, restartOutcome, shouldRecordSeen, updateBusy, updateProgress, writeStored,
   type NoticeMode, type PendingRestart, type UpdateStep,
 } from '../lib/update'
-import { FORK_URL, LICENSE_URL, NOTICE_URL, REPO_URL, UPSTREAMS } from '../lib/notice'
+import { LICENSE_URL, NOTICE_URL, REPO_URL, UPSTREAMS } from '../lib/notice'
 import type { Release, SelfUpdatePhase, SelfUpdateStatus, UpdateChannel, VersionResp } from '../lib/types'
 import { BusyButton } from './Feedback'
 import { useConfirm } from './useConfirm'
 
-const DOCS_URL = 'https://github.com/yreidev/workbuddy2api-panel/blob/main/docs/'
+const DOCS_URL = 'https://github.com/phonglanvq01/workbuddy2api-panel/blob/main/docs/'
 const CHANGELOG_URL = DOCS_URL + 'CHANGELOG.md'
 const UPGRADE_DOC_URL = DOCS_URL + 'deployment.md#升级备份与停机'
 /** 正文里的链接：带常驻下划线，和普通文字区分开 */
@@ -127,10 +128,9 @@ export function UpdateNotice({ manual, onManualChange }: { manual: ManualPanel; 
     confirmLabel: '更新并重启',
     body: (
       <>
-        {isPrerelease(version) && <>v{version} 是预发布版本，仍在测试验证阶段。</>}
-        网关会从 GitHub 下载 v{version}，核对 sha256 并试运行通过后重启：停止接新请求，在途请求最多等 {su.grace_sec} 秒，
-        一般一分钟内恢复，页面会自动刷新。新程序放在数据目录的 <Code>bin/</Code> 里，镜像不变；之后可以在「版本信息」里退回
-        v{su.base}。
+        {isPrerelease(version) && t('v{0} 是预发布版本，仍在测试验证阶段。', version)}
+        {t('网关会从 GitHub 下载 v{0}，核对 sha256 并试运行通过后重启：停止接新请求，在途请求最多等 {1} 秒，一般一分钟内恢复，页面会自动刷新。新程序放在数据目录的', version, su.grace_sec)}
+        {' '}<Code>bin/</Code>{' '}{t('里，镜像不变；之后可以在「版本信息」里退回 v{0}。', su.base)}
       </>
     ),
     onConfirm: () => {
@@ -389,15 +389,14 @@ function AboutModal({ open, onClose, data, onShowUpdate, onRollback }: {
           <ExtLink href={LICENSE_URL}>AGPL-3.0-only</ExtLink>，附<ExtLink href={NOTICE_URL}>署名条款</ExtLink>
         </dd>
         <dt className="text-muted">源码</dt>
-        <dd><ExtLink href={REPO_URL}>yreidev/workbuddy2api-panel</ExtLink></dd>
+        <dd><ExtLink href={REPO_URL}>phonglanvq01/workbuddy2api-panel</ExtLink></dd>
         <dt className="text-muted">修改版</dt>
-        <dd><ExtLink href={FORK_URL}>phonglanvq01/workbuddy2api-panel (English UI fork)</ExtLink></dd>
+        <dd>{t('基于原版 {0} 修改（English UI fork）', 'yreidev/workbuddy2api-panel')}</dd>
       </dl>
       <p className="mt-4 text-xs text-muted">
-        © 2026 yreidev 与贡献者，基于 {UPSTREAMS.map((u, i) => (
-          <span key={u.name}>{i > 0 && ' 与 '}<ExtLink href={u.url}>{u.name}</ExtLink></span>
-        ))}。
-        本程序按原样提供，不提供任何担保。你可以依 AGPL-3.0 复制、修改和分发；复制或改写须保留版权声明，并在说明文档和界面里注明出处、附上链接。
+        {t('© 2026 yreidev 与贡献者，基于 ')}{UPSTREAMS.map((u, i) => (
+          <span key={u.name}>{i > 0 && t(' 与 ')}<ExtLink href={u.url}>{u.name}</ExtLink></span>
+        ))}{t('。 本程序按原样提供，不提供任何担保。你可以依 AGPL-3.0 复制、修改和分发；复制或改写须保留版权声明，并在说明文档和界面里注明出处、附上链接。')}
       </p>
       {su?.rolled_back && (
         <Alert status="warning" className="mt-4">
@@ -581,7 +580,7 @@ function UpgradeSteps({ su, latest }: { su?: SelfUpdateStatus; latest?: string }
       {su && !su.supported && <p className="text-muted">一键更新不可用：{su.reason}</p>}
       <p>
         <span className="text-muted">docker run：</span>
-        先 <Code>docker pull ghcr.io/yreidev/workbuddy2api-panel:{imageTag}</Code>，
+        先 <Code>docker pull ghcr.io/phonglanvq01/workbuddy2api-panel:{imageTag}</Code>，
         {pre ? <>删掉旧容器后将镜像标签改为 <Code>:{imageTag}</Code> 重新 <Code>docker run</Code></>
           : <>删掉旧容器后按原来的参数重新 <Code>docker run</Code></>}
       </p>

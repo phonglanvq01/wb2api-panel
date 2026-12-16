@@ -1,3 +1,5 @@
+English · [简体中文](README.zh.md)
+
 <div align="center">
 
 > **English UI fork (unofficial).** This is a modified fork of [yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel) that adds an English interface. It is based on / contains code from workbuddy2api-panel and is not the original project, an official release, or endorsed by the upstream authors. Licensed under AGPL-3.0-only; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
@@ -6,113 +8,113 @@
 
 # WorkBuddy2API Panel
 
-**English UI fork:** switch between English and Chinese with the language button in the panel header (English is selected automatically unless the browser language is Chinese). Everything below is the upstream README.
+**English UI fork:** switch between English and Chinese with the language button in the panel header (English is selected automatically unless the browser language is Chinese).
 
 **Install without Docker (user-level systemd, no sudo):** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh | bash` — installs to `~/.local/share/workbuddy2api` and writes `~/.config/systemd/user/workbuddy2api.service`. See [docs/deployment.md](docs/deployment.md).
 
-**把腾讯 WorkBuddy 账号变成 OpenAI 兼容 API，Claude Code、Codex 直接接入，出站请求照官方客户端逐项对齐**
+**Turn your Tencent WorkBuddy accounts into an OpenAI-compatible API that Claude Code and Codex can use directly, with outbound requests aligned to the official client item by item**
 
-Claude Code / Codex 直连 · 模型路由 · 请求头对齐官方桌面端 5.13.1 · 主备入口与 HTTPDNS 自动切换 · 国内 / 国际双域合池 · 企业号用上 Claude · 积分任务全自动 · 面板一键更新
+Claude Code / Codex native entry points · model routing · headers aligned to official desktop 5.13.1 · automatic primary/backup endpoint and HTTPDNS failover · mainland and international realms in one pool · Claude for enterprise accounts · fully automated credit tasks · one-click panel update
 
-[![构建](https://img.shields.io/github/actions/workflow/status/yreidev/workbuddy2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/yreidev/workbuddy2api-panel/actions/workflows/main-release.yml)
-[![版本](https://img.shields.io/github/v/release/yreidev/workbuddy2api-panel?style=flat-square&label=release)](https://github.com/yreidev/workbuddy2api-panel/releases/latest)
-[![测试覆盖率](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#从源码构建)
-[![Docker 镜像](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/yreidev/workbuddy2api-panel/pkgs/container/workbuddy2api-panel)
-[![下载最新构建](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E6%9E%84%E5%BB%BA-0DBD8B?style=flat-square&logo=github)](https://github.com/yreidev/workbuddy2api-panel/releases/tag/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/phonglanvq01/workbuddy2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/workbuddy2api-panel/actions/workflows/main-release.yml)
+[![Release](https://img.shields.io/github/v/release/phonglanvq01/workbuddy2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/latest)
+[![Coverage](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#build-from-source)
+[![Docker image](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/workbuddy2api-panel/pkgs/container/workbuddy2api-panel)
+[![Latest build](https://img.shields.io/badge/download-latest%20build-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
-[![OpenAI 兼容](https://img.shields.io/badge/API-OpenAI%20%E5%85%BC%E5%AE%B9-412991?style=flat-square)](docs/api.md)
+[![OpenAI compatible](https://img.shields.io/badge/API-OpenAI%20compatible-412991?style=flat-square)](docs/api.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square)](LICENSE)
 
-[快速开始](#快速开始) · [和原版比](#和原版比多了什么) · [功能亮点](#功能亮点) · [接入客户端](#接入客户端) · [Claude Code](#claude-code) · [Codex](#codex) · [文档](#文档) · [致谢](#致谢) · [许可与署名](#许可与署名)
+[Quick start](#quick-start) · [What this fork adds](#what-this-fork-adds) · [Feature highlights](#feature-highlights) · [Client setup](#client-setup) · [Claude Code](#claude-code) · [Codex](#codex) · [Docs](#docs) · [Acknowledgements](#acknowledgements) · [Licence and attribution](#licence-and-attribution)
 
 </div>
 
 <picture>
   <source media="(prefers-color-scheme: dark)" srcset="docs/images/hero-dark.webp">
-  <img src="docs/images/hero-light.webp" alt="WorkBuddy2API 管理面板：账号池">
+  <img src="docs/images/hero-light.webp" alt="WorkBuddy2API admin panel: account pool">
 </picture>
 
 > [!IMPORTANT]
-> 本项目只用于管理**你自己的**账号。严禁批量注册小号、转售额度、加壳或捆绑卡密收费，详见文末[使用声明](#使用声明)。
+> This project is only meant for managing **your own** accounts. Bulk registration of throwaway accounts, reselling quota, and wrapping or bundling the project with licence-key sales are strictly forbidden. See the [usage statement](#usage-statement) at the end of this file.
 
-WorkBuddy2API 是一个自托管网关：把你的多个 WorkBuddy 账号接成一个 OpenAI 兼容的 API，自动挑选可用账号、处理限流与换号，并每天替你完成签到和成长任务。现有的 SDK、聊天应用、编程工具填上地址和密钥就能用。
+WorkBuddy2API is a self-hosted gateway: it turns several WorkBuddy accounts into a single OpenAI-compatible API, picks a usable account automatically, handles rate limits and account switching, and runs your daily check-in and growth tasks for you. Existing SDKs, chat apps and coding tools just need a base URL and a key.
 
-## 和原版比多了什么
+## What this fork adds
 
-GitHub 上叫 workbuddy2api-panel 的仓库有好几个。本仓库是在原版 [linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel) 基础上**独立维护、独立发版**的增强版。原版已于 2026-10-21 停止维护，本仓库继续更新；同步到原版的哪一次提交见[同步记录](docs/upstream.md#同步记录)。和原版相比多了这些：
+There are several repositories named workbuddy2api-panel on GitHub. This repository is a fork of [yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel) that adds an English user interface; that repository is in turn an independently maintained, independently released enhanced edition of the original [linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel). The original project stopped maintenance on 2026-10-21; see the [sync log](docs/upstream.md) for the upstream commit this work tracks. Compared with the original:
 
-| | 本仓库 | 原版 |
+| | This repository | Original |
 |---|---|---|
-| **Claude Code / Codex** | 原生提供 Anthropic Messages（`/v1/messages`）和 Responses（`/v1/responses`），填地址和密钥就能用；模型路由把它们的默认模型名改到上游模型，客户端不用配模型；Claude Code 自带的 WebSearch 直接能用，Codex 接网关的 MCP 服务器也能联网搜索 | 对话只有 `/v1/chat/completions`；联网搜索只有给 DSH 这类客户端调的 `/v1/search/messages` |
-| **出站请求** | 照官方桌面端安装包（国内版 5.13.1、国际版 5.12.4）对齐 UA、请求头、会话 id、链路头和 TLS；新增平台使用各自的官方运行时握手样本，每一项的依据和还没对齐的地方都写在[官方客户端对照](docs/official-client.md) | UA 停在 WorkBuddy 5.5.4，还带着官方已经不发的 Origin、Referer 等旧请求头 |
-| **网络容错** | 主入口出错切备用入口，DNS 失败或网关错误换 HTTPDNS 候选 IP，按入口熔断，规则照官方 | 单一入口，没有失败切换 |
-| **对话隐私** | 默认告诉上游不许拿你的对话做模型优化（`X-Private-Data`），面板里可改 | 不发 |
-| **企业号** | 用官方企业目录接口按账号拉模型，企业开通的 Claude 等模型只派给有它的号 | 所有企业号探测同一个旧端点 |
-| **按号代理** | 每个号走自己的代理，分散出口 IP：代理分池、批量导入、按绑号最少分配并设上限；自动测连通、查出口 IP、到期提醒，代理坏了只暂停绑在上面的号、久了改绑；风控波按出口分开算 | 所有号从同一个出口 IP 出去 |
-| **国内 + 国际** | 可以合成一个池负载均衡，或者国内版优先、国内版没号可用才用国际版（`pool.cross_realm`），也能用前缀钉死一域 | 用前缀分开用；另有默认关闭的跨域回退，国内选不到号才改用国际 |
-| **会话缓存** | 客户端不带会话 id 时，从第一轮起给同一段对话定一个会话 id（UUID v7，官方形状），存盘、重启不变，两个域都发；换号时先回到这段对话用过的号 | 不带就拿网关自算的会话键充当，不是官方形状；连会话键也没有时每次随机补一个 |
-| **成长中心** | 照官方桌面端用登录码换官网 Cookie 走网页接口，任务事件字段照 5.8.3 逐个核对 | 没有网页登录态 |
-| **客户端密钥** | 给别人用另建密钥：到期时间、每天和总量上限、模型白名单、只用哪些分组的号，用量和请求记录按密钥分开 | 只有一把共用的 `api_key` |
-| **管理面板** | React + HeroUI 重写，手机端、明暗主题、凭证导出与批量导出、多选批量操作 | 原生 JS 面板 |
-| **升级** | 面板提醒新版本，一键更新，新版跑不稳自动退回 | 没有一键更新 |
-| **工程质量** | 233 个测试文件，断网全量可跑，覆盖率 98.8%；CI 跑 gofmt、go vet、golangci-lint 和提交规则检查，提交全部签名 | 97 个测试文件 |
+| **Claude Code / Codex** | Native Anthropic Messages (`/v1/messages`) and Responses (`/v1/responses`) endpoints: fill in a URL and key and you are done. Model routing rewrites their default model names to upstream models, so clients need no model configuration. Claude Code's built-in WebSearch works as-is, and Codex can search the web through the gateway's MCP server. | Chat only through `/v1/chat/completions`; web search only through `/v1/search/messages` for clients such as DSH |
+| **Outbound requests** | User agent, headers, session id, trace headers and TLS are aligned to the official desktop installers (mainland 5.13.1, international 5.12.4). Added platforms use their own official runtime handshake samples. Every item and every remaining gap is recorded in the [official client comparison](docs/official-client.md). | UA stuck at WorkBuddy 5.5.4, still sending Origin, Referer and other headers the official client no longer sends |
+| **Network failover** | Falls back to a backup endpoint when the primary errors; switches to HTTPDNS candidate IPs on DNS failure or gateway errors; per-endpoint circuit breaking with official rules | Single endpoint, no failover |
+| **Conversation privacy** | Tells upstream by default not to use your conversations for model training (`X-Private-Data`); configurable in the panel | Not sent |
+| **Enterprise accounts** | Pulls the model catalogue per account through the official enterprise directory API; enterprise-only models such as Claude are dispatched only to accounts that have them | All enterprise accounts probe one legacy endpoint |
+| **Per-account proxies** | Each account uses its own proxy to spread egress IPs: proxy pools, bulk import, least-bound assignment with a cap; automatic reachability checks, egress IP lookup, expiry reminders; a broken proxy only pauses the accounts bound to it and rebinds them later; risk-control waves are counted per egress | All accounts share one egress IP |
+| **Mainland + international** | Can merge both realms into one load-balanced pool, or prefer mainland and fall back to international only when no mainland account is available (`pool.cross_realm`); prefixes can also pin a realm | Separated by prefix; there is a cross-realm fallback that is off by default |
+| **Session cache** | When a client sends no session id, the gateway assigns one UUID v7 per conversation (official shape) from the first turn, persists it across restarts and sends it to both realms; on account switch it first returns to accounts that served this conversation | Uses a gateway-computed session key, not the official shape; when even that is missing it generates a random one per request |
+| **Growth centre** | Follows the official desktop flow, exchanging a login code for a web cookie before calling the web API; task event fields verified against 5.8.3 | No web login state |
+| **Client keys** | Create separate keys for other people: expiry, daily and total caps, model allow-list, and account-group restrictions; usage and request logs are tracked per key | One shared `api_key` only |
+| **Admin panel** | Rewritten in React + HeroUI, with mobile layout, light/dark themes, credential export and bulk export, multi-select bulk actions, and an English / Chinese switch | Plain JavaScript panel |
+| **Upgrades** | The panel announces new versions, updates with one click, and automatically rolls back a build that will not run | No one-click update |
+| **Engineering quality** | 233 test files, the full suite runs offline, 98.8% coverage; CI runs gofmt, go vet, golangci-lint and commit-rule checks, and all commits are signed | 97 test files |
 
-## 功能亮点
+## Feature highlights
 
-- 🛡️ **请求照官方客户端对齐**
-  - 出站请求照官方桌面端安装包逐项对齐，对齐的依据和还没对齐的地方都写在[官方客户端对照](docs/official-client.md)，官方升级后照着核对。
-  - 主入口出错时自动切备用入口，DNS 失败或网关错误换 HTTPDNS 候选 IP，切换规则照官方。
-  - 默认不允许上游拿你的对话做模型优化。
+- 🛡️ **Requests aligned to the official client**
+  - Outbound requests follow the official desktop installers item by item; the evidence and the remaining gaps are in the [official client comparison](docs/official-client.md), which you can re-check after an upstream release.
+  - Automatic failover to a backup endpoint on primary errors; HTTPDNS candidate IPs on DNS failure or gateway errors, with official switching rules.
+  - Upstream is told by default not to use your conversations for model training.
 
-- 🔌 **OpenAI、Claude Code、Codex 都能直接接**
-  - 提供 `/v1/chat/completions` 与 `/v1/models`，流式、非流式、工具调用、图片输入、推理档位都支持。
-  - Claude Code 走 `/v1/messages`，Codex 走 `/v1/responses`，和普通对话共用同一套选号、换号与日志。
-  - 联网搜索走官方的搜索接口：Claude Code 自带的 WebSearch 不用配就能用，Codex 把网关的 `/mcp` 加成 MCP 服务器。
-  - 模型路由：客户端发来上游没有的模型名（比如 Claude Code 的默认模型）时按规则改用上游模型，在面板里配。
-- 🔄 **多账号池，坏了自动换**
-  - 按实测成本、剩余积分、闲置时长加权选号。
-  - 限流、余额不足、登录失效分别处置，出错自动换号重试。
-  - 每个号都能一键测活；限流冷却、熔断中的号每 30 分钟自动测一次，测通就提前恢复。
-  - 同一会话尽量不跳号。
-  - 可限每个号同时几个请求、每分钟几个请求，满了换号或排队。
-  - 号可以设优先级：主力号先用，都忙了才用备用号；上游说这个号不能用的模型自动屏蔽，也能手动给号排除模型。
-- 🌐 **按号代理，分散出口 IP**
-  - 号绑在代理池上，按绑号最少分到一个代理并固定下来；代理批量粘贴导入，先预览再导。
-  - 自动测连通、查出口 IP，标出出口重复、和服务器同 IP、动态 IP；代理可设到期时间，提前提醒。
-  - 代理坏了或到期，只暂停绑在上面的号、不罚号，久了自动改绑到同池能用的代理；从不退回服务器 IP。
-- 🌏 **国内版 + 国际版同池管理**
-  - 模型名加 `cn:` / `global:` 前缀指定走哪一版。
-  - 也可打开跨域负载均衡，让两边的账号一起分担，或者国内版优先、国际版只做后备。
-  - 企业号按自己的模型目录接请求，企业开通的模型（比如 Claude）也能用。
-- 🎯 **积分任务全自动**
-  - 每天自动签到、活跃上报、token 保活、连登兑换与抽奖。
-  - 官方 18 个成长任务里 **17 个一键完成**，新账号约 **+1950 积分**。
-  - 签到、领奖、补偿、旅行领到的积分逐笔记账，面板「积分获取」页按时间、账号、来源查。
-- 🖥️ **好用的管理面板**
-  - 账号状态与冷却倒计时、模型限额、用量与积分分析、任务中心、请求日志。
-  - 给别人用另建客户端密钥，能限到期、用量和模型，还能只给它用某几个分组的号，用量按密钥统计。
-  - 在线改配置，大多立即生效；支持明暗主题和手机端。
-- 📦 **部署省心**
-  - 一条 `docker run`，或下载一个可执行文件直接运行。
-  - 首次启动自动生成配置和随机密钥，在面板里用浏览器登录添加账号。
-  - 有新版本时面板提醒，一键更新，新版跑不稳自动退回。
+- 🔌 **OpenAI, Claude Code and Codex all connect directly**
+  - `/v1/chat/completions` and `/v1/models` with streaming, non-streaming, tool calls, image input and reasoning levels.
+  - Claude Code uses `/v1/messages`, Codex uses `/v1/responses`, and both share the same account selection, switching and logging as ordinary chat.
+  - Web search goes through the official search API: Claude Code's built-in WebSearch needs no setup, and Codex can mount the gateway's `/mcp` as an MCP server.
+  - Model routing: when a client sends a model name the upstream does not have (such as Claude Code's default model), the gateway rewrites it according to rules configured in the panel.
+- 🔄 **A pool of accounts that swaps out broken ones**
+  - Weighted selection by measured cost, remaining credits and idle time.
+  - Rate limits, insufficient balance and expired logins are handled separately, with automatic retry on another account.
+  - One-click liveness test per account; rate-limited or circuit-broken accounts are retested every 30 minutes and recover early when they pass.
+  - Conversations stick to the same account where possible.
+  - Per-account limits on concurrent and per-minute requests; over the limit, requests switch accounts or queue.
+  - Account priorities: primary accounts are used first and backups only when primaries are busy; models an account cannot use are blocked automatically, and you can exclude models manually.
+- 🌐 **Per-account proxies to spread egress IPs**
+  - Accounts are bound to a proxy pool and assigned to the least-bound proxy, then pinned; proxies can be pasted in bulk, with a preview before import.
+  - Automatic reachability checks and egress IP lookup, flagging duplicated egress, the server's own IP and dynamic IPs; proxies can carry an expiry date with advance warnings.
+  - If a proxy breaks or expires, only the accounts bound to it are paused (accounts are not penalised) and they are rebound to healthy proxies in the same pool later; the gateway never falls back to the server IP.
+- 🌏 **Mainland and international in one pool**
+  - Prefix a model name with `cn:` or `global:` to pin a realm.
+  - Cross-realm load balancing can let both realms share traffic, or prefer the mainland realm with international as a backup only.
+  - Enterprise accounts use their own model catalogue, so enterprise models such as Claude are usable too.
+- 🎯 **Fully automated credit tasks**
+  - Daily check-in, activity reporting, token keep-alive, streak exchange and lucky draws.
+  - **17 of the 18** official growth tasks complete with one click, worth about **+1950 credits** on a new account.
+  - Credits from check-in, rewards, compensation and travel are recorded one by one and can be queried by time, account and source on the panel's "Credit earnings" page.
+- 🖥️ **A practical admin panel**
+  - Account state and cooldown countdowns, model limits, usage and credit analytics, task centre, request logs.
+  - Separate client keys for other users, with expiry, usage and model limits, restricted to chosen account groups, and usage tracked per key.
+  - Edit configuration online with most changes taking effect immediately; light/dark themes and a mobile layout.
+- 📦 **Painless deployment**
+  - One `docker run`, or download a single executable and run it.
+  - The first start generates a configuration and a random key; add accounts by logging in through the browser panel.
+  - The panel announces new versions, updates with one click, and rolls back a build that will not run.
 
 <table>
   <tr>
-    <td width="50%" align="center"><b>用量分析</b><br><img src="docs/images/usage.webp" alt="用量分析"></td>
-    <td width="50%" align="center"><b>模型与档位</b><br><img src="docs/images/models.webp" alt="模型与档位"></td>
+    <td width="50%" align="center"><b>Usage analytics</b><br><img src="docs/images/usage.webp" alt="Usage analytics"></td>
+    <td width="50%" align="center"><b>Models and tiers</b><br><img src="docs/images/models.webp" alt="Models and tiers"></td>
   </tr>
   <tr>
-    <td width="50%" align="center"><b>任务中心</b><br><img src="docs/images/tasks.webp" alt="任务中心"></td>
-    <td width="50%" align="center"><b>手机端</b><br><img src="docs/images/mobile-accounts.webp" alt="手机端账号池" height="292"> <img src="docs/images/mobile-usage.webp" alt="手机端用量" height="292"></td>
+    <td width="50%" align="center"><b>Task centre</b><br><img src="docs/images/tasks.webp" alt="Task centre"></td>
+    <td width="50%" align="center"><b>Mobile</b><br><img src="docs/images/mobile-accounts.webp" alt="Mobile account pool" height="292"> <img src="docs/images/mobile-usage.webp" alt="Mobile usage" height="292"></td>
   </tr>
 </table>
 
-<sub>截图均为演示数据。</sub>
+<sub>Screenshots use demo data.</sub>
 
-## 快速开始
+## Quick start
 
-**1. 启动**（Docker，Linux x64 / ARM64）
+**1. Start it** (Docker, Linux x64 / ARM64)
 
 ```bash
 mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
@@ -120,27 +122,27 @@ mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
 docker run -d --name workbuddy2api --restart unless-stopped \
   --user "$(id -u):$(id -g)" -p 7863:7863 -e TZ=Asia/Shanghai \
   -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/yreidev/workbuddy2api-panel:latest
+  ghcr.io/phonglanvq01/workbuddy2api-panel:latest
 ```
 
-首次启动会生成 `data/config.json`，`api_key` 是随机值，用 `grep api_key data/config.json` 查看。
+The first start creates `data/config.json` with a random `api_key`. Inspect it with `grep api_key data/config.json`: the file stores only a SHA-256 hash, while the plaintext value is printed once in the first-start log. If you lose it, set a new one in the panel.
 
-**2. 添加账号**：浏览器打开 `http://localhost:7863/panel/`，输入密钥，点右上角「添加账号」，登录你的 WorkBuddy 账号（国内版、国际版都行）。账号立即进池，不用重启。
+**2. Add accounts:** open `http://localhost:7863/panel/` (opening `http://localhost:7863/` redirects to `/panel/`), enter the key, click "Add account" in the top right and log in with your WorkBuddy account (mainland or international). The account joins the pool immediately, no restart needed.
 
-**3. 接入客户端**：Base URL 填 `http://localhost:7863/v1`，API Key 填上面的密钥，见下一节。
+**3. Connect a client:** set the base URL to `http://localhost:7863/v1` and the API key to the key above. See the next section.
 
 > [!TIP]
-> 不用 Docker？Linux 服务器可用[一键安装脚本（systemd）](docs/deployment.md#linux-一键安装systemd)，或到[最新构建](https://github.com/yreidev/workbuddy2api-panel/releases/tag/latest)下载对应平台的包（Windows / Linux / macOS），解压后直接运行 `wb2api`。Docker Compose、源码构建、升级与备份见[部署与运维](docs/deployment.md)。
+> No Docker? On Linux servers use the [one-line install script (systemd)](docs/deployment.md), or download the package for your platform (Windows / Linux / macOS) from the [latest build](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest) and run `wb2api` after extracting. Docker Compose, building from source, upgrades and backups are covered in [Deployment and operations](docs/deployment.md).
 
-## 接入客户端
+## Client setup
 
-任何支持 OpenAI 兼容接口的客户端都可以：Cherry Studio、Chatbox、Open WebUI、各类 SDK 与编程工具，填 Base URL 和 API Key 即可。Claude Code、Codex 的接法见下面两小节。
+Any client that speaks the OpenAI-compatible API works: Cherry Studio, Chatbox, Open WebUI, SDKs and coding tools — just fill in the base URL and API key. Claude Code and Codex are covered in the two sections below.
 
 ```bash
 curl http://localhost:7863/v1/chat/completions \
   -H "Authorization: Bearer $API_KEY" \
   -H "Content-Type: application/json" \
-  -d '{"model": "deepseek-v4-flash", "messages": [{"role": "user", "content": "你好"}], "stream": true}'
+  -d '{"model": "deepseek-v4-flash", "messages": [{"role": "user", "content": "Hello"}], "stream": true}'
 ```
 
 ```python
@@ -149,190 +151,192 @@ from openai import OpenAI
 client = OpenAI(base_url="http://localhost:7863/v1", api_key="sk-...")
 resp = client.chat.completions.create(
     model="deepseek-v4-flash",
-    messages=[{"role": "user", "content": "你好"}],
+    messages=[{"role": "user", "content": "Hello"}],
 )
 print(resp.choices[0].message.content)
 ```
 
-可用模型以 `/v1/models` 或面板「模型与档位」为准。模型名不带前缀时默认走国内版，`global:gpt-5.5` 这样加前缀走国际版。
+Available models are listed by `/v1/models` or the panel's "Models and tiers" page. Unprefixed model names go to the mainland realm by default; add a prefix such as `global:gpt-5.5` to use the international realm.
 
 ### Claude Code
 
 ```bash
-export ANTHROPIC_BASE_URL=http://localhost:7863   # 不带 /v1
-export ANTHROPIC_AUTH_TOKEN=sk-...                # 网关的 api_key
+export ANTHROPIC_BASE_URL=http://localhost:7863   # no /v1
+export ANTHROPIC_AUTH_TOKEN=sk-...                # the gateway api_key
 claude
 ```
 
-也可以写进 `~/.claude/settings.json` 的 `env` 里长期生效。模型有两种配法，任选其一：
+You can also put these in `env` in `~/.claude/settings.json` to make them permanent. There are two ways to configure models; pick one:
 
-- **在面板配模型路由（推荐）**：「模型与档位 → 模型路由」点「添加 Claude Code 三档」，给 opus、sonnet、haiku 各选一个上游模型。客户端什么都不用改，`/model` 切档位就是切规则；
-- **在客户端指定**：`export ANTHROPIC_MODEL=glm-5.2`，或分别设 `ANTHROPIC_DEFAULT_OPUS_MODEL`、`ANTHROPIC_DEFAULT_SONNET_MODEL`、`ANTHROPIC_DEFAULT_HAIKU_MODEL`。
+- **Configure model routing in the panel (recommended):** open "Models and tiers → Model routing" and click "Add Claude Code tiers", then pick an upstream model for opus, sonnet and haiku. Clients need no changes; switching tiers with `/model` switches the routing rule.
+- **Set it in the client:** `export ANTHROPIC_MODEL=glm-5.2`, or set `ANTHROPIC_DEFAULT_OPUS_MODEL`, `ANTHROPIC_DEFAULT_SONNET_MODEL` and `ANTHROPIC_DEFAULT_HAIKU_MODEL` separately.
 
-Claude Code 自带的 WebSearch 工具不用配：网关认出它发来的搜索请求，不交给模型，直接用官方的联网搜索接口搜，见 [API 参考](docs/api.md#联网搜索)。
+Claude Code's built-in WebSearch tool needs no configuration: the gateway recognises the search requests it sends, bypasses the model and queries the official web search API directly. See the [API reference](docs/api.md).
 
-上游模型的上下文比 Claude 小时，把 `CLAUDE_CODE_AUTO_COMPACT_WINDOW` 设成该模型的上下文长度（Claude Code 最低只认 100000），让它提前压缩对话。Anthropic 不为「Claude Code 接非 Claude 模型」提供支持，遇到问题请在本仓库反馈。
+Upstream models have smaller context windows than Claude models, so set `CLAUDE_CODE_AUTO_COMPACT_WINDOW` to the model's context length (Claude Code accepts no less than 100000) to make it compact conversations earlier. Anthropic does not support "Claude Code with non-Claude models"; please report problems in this repository.
 
 ### Codex
 
-在 `~/.codex/config.toml` 里加一个提供方：
+Add a provider to `~/.codex/config.toml`:
 
 ```toml
 model_provider = "wb2api"
-# model = "glm-5.2"   # 配了模型路由可以不写，用 Codex 默认的模型名再由网关改写
+# model = "glm-5.2"   # optional when model routing is configured; Codex's default model name is rewritten by the gateway
 
 [model_providers.wb2api]
 name = "WorkBuddy2API"
 base_url = "http://localhost:7863/v1"
-env_key = "WB2API_KEY"   # 从这个环境变量读网关的 api_key
+env_key = "WB2API_KEY"   # read the gateway api_key from this environment variable
 wire_api = "responses"
 ```
 
-然后 `export WB2API_KEY=sk-...` 再运行 `codex`。`model_provider` 只能写在用户目录的配置里，项目里的 `.codex/config.toml` 会忽略它。
+Then `export WB2API_KEY=sk-...` and run `codex`. `model_provider` can only be set in the user-level config; a project-level `.codex/config.toml` ignores it.
 
-Codex 自带的网页搜索接不了上游（翻译时丢掉）。要联网搜索，在同一个文件里把网关的 `/mcp` 加成 MCP 服务器，模型就多一个 `mcp__wb2api__web_search` 工具：
+Codex's built-in web search cannot reach the upstream (it is lost in translation). To search the web, add the gateway's `/mcp` as an MCP server in the same file, and the model gains an `mcp__wb2api__web_search` tool:
 
 ```toml
 [mcp_servers.wb2api]
 url = "http://localhost:7863/mcp"
-bearer_token_env_var = "WB2API_KEY"   # 和上面的 env_key 用同一个变量
+bearer_token_env_var = "WB2API_KEY"   # same variable as env_key above
 ```
 
-`codex mcp list` 能看到它就是配好了。
+`codex mcp list` shows it once configured.
 
-两个入口的翻译细节、模型路由的匹配规则见 [API 参考](docs/api.md#claude-code-与-codex-入口)。
+Translation details for both entry points and model routing rules are in the [API reference](docs/api.md).
 
-### 给别人用
+### Sharing with other people
 
-在面板「密钥」页建客户端密钥发给对方，不要把 `api_key` 发出去。客户端密钥只能调 `/v1/*` 和 `/mcp`、登不了面板，可以单独设到期时间、每天和总量的请求次数 / token / 积分上限、能用哪些模型、只用哪些账号分组的号，用量和请求记录按密钥分开统计；「接入方法」里有密钥原文和各客户端的填法。建过客户端密钥以后 `/v1/*` 和 `/mcp` 必须带有效密钥，规则见 [API 参考](docs/api.md#客户端密钥)。
+Create a client key on the panel's "Keys" page and give that to the other person instead of your `api_key`. Client keys can only call `/v1/*` and `/mcp`, cannot log into the panel, and can have their own expiry, daily and total caps on requests / tokens / credits, allowed models, and account-group restrictions; usage and request logs are tracked per key. The "How to connect" view shows the key and how to fill it in for each client. Once a client key exists, `/v1/*` and `/mcp` require a valid key; see the [API reference](docs/api.md).
 
-## 常用配置
+## Common configuration
 
-配置文件是 JSON，面板「配置」页可以直接改。
+The configuration file is JSON and can be edited directly on the panel's "Config" page.
 
-| 字段 | 默认 | 说明 |
+| Field | Default | Description |
 |---|---|---|
-| `api_key` | 随机生成 | 管理员密钥（网关与面板），**为空则不鉴权**；给别人用另建[客户端密钥](#给别人用) |
-| `pool.max_in_flight` | `3` | 单个账号同时处理的请求数 |
-| `pool.cross_realm` | `off` | 不带前缀的模型名怎么在两个域之间分：`off` 只走国内版，`merge` 合池负载均衡，`cn_first` 国内版优先、没号可用才用国际版 |
-| `pool.credit_floor` | `0` | 余额低于该值的账号不再接收费模型，防止把余额打穿 |
-| `prompt.mode` | `passthrough` | 客户端系统提示词常被上游审核误拦时，改成 `custom` |
-| `schedule.*_enabled` | `true` | 签到、保活、成长任务等定时任务的开关 |
+| `api_key` | Randomly generated | Admin key (gateway and panel); **empty means no authentication**. Always stored as a SHA-256 hash (`sha256:<hex>`): entering plaintext is hashed automatically on save, and the plaintext is still what you log in with. Create [client keys](#sharing-with-other-people) for other users. |
+| `agent_api_key` | Empty (disabled) | Optional separate key for the `/agent/*` management API (stored as plaintext), independent of the admin `api_key`, and it cannot log into the panel. Empty disables `/agent/*` (every request returns 403). See [Agent API](docs/agent-api.md). |
+| `pool.max_in_flight` | `3` | Concurrent requests per account |
+| `pool.cross_realm` | `off` | How unprefixed model names are split between realms: `off` (mainland only), `merge` (one load-balanced pool), `cn_first` (prefer mainland, fall back to international) |
+| `pool.credit_floor` | `0` | Accounts below this balance stop receiving paid models, so a balance cannot be drained |
+| `prompt.mode` | `passthrough` | Set to `custom` when upstream content moderation keeps rejecting client system prompts |
+| `schedule.*_enabled` | `true` | Switches for scheduled jobs: check-in, keep-alive, growth tasks and so on |
 
-完整字段、默认值和环境变量见[配置](docs/configuration.md)。
+All fields, defaults and environment variables are in [Configuration](docs/configuration.md).
 
-## 工作原理
+## How it works
 
 ```mermaid
 flowchart LR
-    C["你的客户端<br/>SDK · 聊天应用 · 编程工具"] -->|"OpenAI 兼容请求"| GW
+    C["Your clients<br/>SDKs · chat apps · coding tools"] -->|"OpenAI-compatible requests"| GW
     subgraph GW["WorkBuddy2API"]
         direction TB
-        P["账号池<br/>选号 · 冷却 · 熔断 · 会话粘性"]
-        T["定时任务<br/>签到 · 保活 · 成长任务"]
-        W["Web 管理面板"]
+        P["Account pool<br/>selection · cooldown · circuit breaking · session stickiness"]
+        T["Scheduled jobs<br/>check-in · keep-alive · growth tasks"]
+        W["Web admin panel"]
     end
-    GW --> CN["WorkBuddy 国内版"]
-    GW --> GL["WorkBuddy 国际版"]
+    GW --> CN["WorkBuddy mainland"]
+    GW --> GL["WorkBuddy international"]
 ```
 
-## 文档
+## Docs
 
-| 文档 | 内容 |
+| Document | Contents |
 |---|---|
-| [部署与运维](docs/deployment.md) | Docker（x64 / ARM64）、Compose、Linux 一键安装（systemd）、二进制、源码构建；添加账号、升级、备份、优雅停机、工具脚本 |
-| [配置](docs/configuration.md) | 全部配置项与默认值、上游超时、环境变量、热生效规则 |
-| [网关与选号](docs/gateway.md) | 选号策略、跨域负载均衡、会话粘性、错误处置、提示词与内容审核、工具调用还原 |
-| [按号代理与代理池](docs/proxy.md) | 代理池分组、批量导入、分配与上限、代理不通与到期、出口 IP、只许走号的代理、风控波按出口分开算 |
-| [定时任务与积分任务](docs/tasks.md) | 签到、成长任务一键完成、任务中心、连登、旅行、暂停选号、企业版账号 |
-| [Web 管理面板](docs/panel.md) | 各视图功能、时间范围、调用来源、更新提醒与一键更新、面板接口、安全响应头 |
-| [Agent 管理接口](docs/agent-api.md) | `/agent/*` 代理运维接口：状态、账号列表与检查、导入、按号绑定代理、代理池管理（供外部 agent 调用） |
-| [API 参考](docs/api.md) | 对外端点、Claude Code 与 Codex 入口、模型名与模型路由、健康检查、请求日志、上游接口 |
-| [官方客户端对照](docs/official-client.md) | 出站请求按官方桌面端对齐的依据、未对齐项、官方升级后怎么核对 |
-| [多平台上游（实验）](docs/multi-platform.md) | TraeWork／Trae Code／Qoder 账号、授权、上游范围、代理、用量与迁移边界 |
-| [同类产品与多平台接入调研](docs/competitor-research.md) | 90 仓库初筛、重点网关与平台适配源码、官方认证与额度来源、多平台设计建议 |
-| [安全与合规](docs/security.md) | 凭证保管、网络暴露、日志敏感度、使用边界 |
-| [常见问题](docs/faq.md) | 权限报错、6004 限额、内容审核误拦、账号恢复等 |
-| [项目来源与上游同步](docs/upstream.md) | 项目沿革、相对原始项目新增的能力、同步记录 |
-| [更新日志](docs/CHANGELOG.md) | 每个版本的新增、变更与修复 |
-| [发版与版本号](docs/releasing.md) | 版本号规则、发版流程、更新日志的格式 |
-| [提交规则](docs/commits.md) | 提交信息格式、type 与 scope、CI 检查与本地钩子 |
-| [issue 处理](docs/issues.md) | 写给维护者：表单、标签、信息检查与超期关闭，平时怎么打标签、关闭选什么理由 |
-| [AGENTS.md](AGENTS.md) | 给 AI 编程工具看的开发说明，以及复制、借鉴本项目代码时的署名要求 |
+| [Deployment and operations](docs/deployment.md) | Docker (x64 / ARM64), Compose, one-line Linux install (systemd), binary, building from source; adding accounts, upgrades, backups, graceful shutdown, helper scripts |
+| [Configuration](docs/configuration.md) | Every option and default, upstream timeouts, environment variables, hot-reload rules |
+| [Gateway and account selection](docs/gateway.md) | Selection strategy, cross-realm load balancing, session stickiness, error handling, prompts and content moderation, tool-call restoration |
+| [Per-account proxies and proxy pools](docs/proxy.md) | Proxy pool groups, bulk import, assignment and caps, unreachable and expired proxies, egress IPs, proxies bound to specific accounts, risk-control waves per egress |
+| [Scheduled and credit tasks](docs/tasks.md) | Check-in, one-click growth tasks, task centre, streaks, travel, pausing account selection, enterprise accounts |
+| [Web admin panel](docs/panel.md) | Views and their functions, time ranges, call sources, update notice and one-click update, panel API, security headers |
+| [Agent API](docs/agent-api.md) | `/agent/*` operations API: status, account list and checks, imports, per-account proxy binding, proxy pool management (for external agents) |
+| [API reference](docs/api.md) | Public endpoints, Claude Code and Codex entry points, model names and routing, health checks, request logs, upstream APIs |
+| [Official client comparison](docs/official-client.md) | Evidence for aligning outbound requests to the official desktop app, remaining gaps, how to re-check after an upstream release |
+| [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder accounts, authorisation, upstream scope, proxies, usage and migration boundaries |
+| [Competitor and multi-platform research](docs/competitor-research.md) | Screening 90 repositories, gateway and platform adapter sources, official auth and quota sources, multi-platform design notes |
+| [Security and compliance](docs/security.md) | Credential handling, network exposure, log sensitivity, usage boundaries |
+| [FAQ](docs/faq.md) | Permission errors, the 6004 limit, moderation false positives, account recovery and more |
+| [Project origin and upstream sync](docs/upstream.md) | Project history, capabilities added over the original project, sync log |
+| [Changelog](docs/CHANGELOG.md) | Additions, changes and fixes per release |
+| [Releases and versions](docs/releasing.md) | Version numbering, release process, changelog format |
+| [Commit rules](docs/commits.md) | Commit message format, types and scopes, CI checks and local hooks |
+| [Issue handling](docs/issues.md) | For maintainers: forms, labels, information checks, auto-closing, how to label and close issues |
+| [AGENTS.md](AGENTS.md) | Development notes for AI coding tools, and the attribution requirements when copying or adapting this project |
 
-## 反馈问题
+## Feedback
 
-在 [issue](https://github.com/yreidev/workbuddy2api-panel/issues/new/choose) 里选「问题反馈」「功能建议」或「使用求助」填表。问题反馈要填包含预发布后缀的完整版本号、部署方式、出问题的平台和账号类型，并贴报错原文和运行日志（文字，不要只发截图；面板整页出错时点出错页上的「复制错误信息」）；缺了机器人会留言提醒、打上「待补充」，14 天没补充自动关闭，之后补上信息回复一下会自动重新打开。贴出来之前先把 token、Cookie、手机号、邮箱、IP 打码。
+Open an [issue](https://github.com/phonglanvq01/workbuddy2api-panel/issues/new/choose) and choose "Bug report", "Feature request" or "Usage help". A bug report needs the full version number including any pre-release suffix, the deployment method, the platform and account type involved, plus the exact error text and runtime logs (as text, not just screenshots; when the whole panel errors out, click "Copy error information" on the error page). Missing details get a bot reminder and a "needs info" label; issues are closed automatically after 14 days without the requested details and reopen automatically once you reply with them. Redact tokens, cookies, phone numbers, email addresses and IPs before posting.
 
-## 致谢
+## Acknowledgements
 
-本项目站在这些项目和贡献者的肩膀上：
+This project stands on the shoulders of these projects and contributors:
 
-- **[linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel)**：本仓库的直接上游，已于 2026-10-21 停止维护。Web 管理面板、积分任务体系、请求指标等大量能力都来自这里。
-- **[Sliverkiss](https://github.com/Sliverkiss)**：原始项目 workbuddy2api 的作者，奠定了网关、账号池调度、错误分类与提示词体系（原仓库已删除）。
-- **同类项目**：
-  - [EchoPing07/Qoder-2API-Go](https://github.com/EchoPing07/Qoder-2API-Go)：Qoder COSY 认证与编解码的原始来源，许可见 [NOTICE](internal/providers/cosy/NOTICE)。
-  - [autumnsentiment/Trae2api-cn](https://github.com/autumnsentiment/Trae2api-cn) 与 [Magpie plugins](https://github.com/magpie-community/plugins)：TraeWork 产品通道、文本事件和平台授权流程的公开协议分析。
-  - [corrinehu](https://github.com/corrinehu) 的 dsh-workbuddy-connect：企业号拉模型目录必须带齐企业身份的实测（issue #123），企业版模型的支持据此实现（原仓库已删除）。
-  - [caigee-cmd/cli2api](https://github.com/caigee-cmd/cli2api)：每个账号各拉一份模型目录、按目录选号的做法，企业号的对话请求头、默认代理线路，以及 Trae／Qoder 协议分析。COSY 编解码与签名代码改写自其 qauth，保留 MIT 许可与来源。
-  - [ardeyouxipianyi/workbuddy2api-hub](https://github.com/ardeyouxipianyi/workbuddy2api-hub)：自我介绍句、DeepSeek Harness、OhMyOpenCode 这几类渠道指纹的清洗规则，国际版号成批被 11140 风控时整域暂停的做法（issue #629），以及每段对话记下用过的号、换号时先回到这些号的做法。
-  - [ithtelab/workbuddy-manager](https://github.com/ithtelab/workbuddy-manager)、[mmqz/cpa-multi-plugins](https://github.com/mmqz/cpa-multi-plugins)：渠道指纹在助手历史和用户消息里同样会被拦的实测；cpa-multi-plugins 凭证文件里带 `proxy_url` 的写法，导入凭证时据此认出号的代理。
-  - [sofs2005/w2a](https://github.com/sofs2005/w2a)：用原始字节确认上游回的是数字码 `11128`。
-  - [misakano7545/workbuddy2api-panel](https://github.com/misakano7545/workbuddy2api-panel)：AutoBot.yml 整理好的同类项目清单；对齐登录的提交提醒了授权被拒的登录业务码和毫秒的到期时间，网关对照官方安装包核实后补上；它的真机抓包里积分、签到用的是 `axios/1.16.1`，国际版后台请求的 UA 两段都是 `workbuddy-ai`，网关据此回安装包查实，改掉了这两处旧缺口。
-  - [magpie-community/plugins](https://github.com/magpie-community/plugins) 的 WorkBuddy 插件：对齐桌面端 5.9.3 时对照了它的请求头，它的说明提醒了官方对话经 OpenAI SDK 发出、带 `X-Stainless-*` 头，网关对照官方安装包核实后记进了[官方客户端对照](docs/official-client.md#与桌面端-593-的对照)。
-- **其他 API 网关**：
-  - [QuantumNous/new-api](https://github.com/QuantumNous/new-api)：调用日志单独成页、失败请求直接显示原因的做法，以及渠道测试（单测、测试全部、定时只测被自动禁用的渠道、测通自动启用）的做法，网关的账号测活照此实现。
-  - [router-for-me/Cli-Proxy-API-Management-Center](https://github.com/router-for-me/Cli-Proxy-API-Management-Center)：账号卡片网格的排法，以及日志页把服务日志和出错请求分开的做法。
-  - [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api)：号都在途占满时请求排队等空位、最多等 30 秒的做法（`fallback_wait_timeout`），每号每分钟请求数上限（账号的 `base_rpm`），以及各类日志各设保留天数、改了立即生效的做法（`ops.cleanup` 的 `*_retention_days`），账号「测试连接」弹窗和定时测试测通后自动恢复账号（`auto_recover`）的做法，以及代理管理的做法（代理表、账号绑定代理、代理到期、经代理查出口 IP、错误按代理归因），代理池照此实现；账号分组、API 密钥绑分组和账号优先级（`priority`，数字小的先用、只在最高一层里挑）也照它的做法。
-- **上游的每一位贡献者**：
+- **[yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel)**: the direct upstream of this repository (this fork adds an English UI on top of its code). The web admin panel, credit task system, request metrics, Claude Code / Codex entry points and much more come from here.
+- **[linguo2625469/workbuddy2api-panel](https://github.com/linguo2625469/workbuddy2api-panel)**: the original enhanced project, unmaintained since 2026-10-21. The web admin panel, credit task system, request metrics and many other capabilities originated here.
+- **[Sliverkiss](https://github.com/Sliverkiss)**: author of the original workbuddy2api project, who laid the foundation for the gateway, account pool scheduling, error classification and prompt system (the original repository has been deleted).
+- **Related projects**:
+  - [EchoPing07/Qoder-2API-Go](https://github.com/EchoPing07/Qoder-2API-Go): origin of the Qoder COSY authentication and codec; see [NOTICE](internal/providers/cosy/NOTICE) for its licence.
+  - [autumnsentiment/Trae2api-cn](https://github.com/autumnsentiment/Trae2api-cn) and [Magpie plugins](https://github.com/magpie-community/plugins): public protocol analysis of the TraeWork product channel, text events and platform authorisation flow.
+  - [corrinehu](https://github.com/corrinehu)'s dsh-workbuddy-connect: the field test showing enterprise account model catalogues must carry full enterprise identity (issue #123), on which enterprise model support is based (repository deleted).
+  - [caigee-cmd/cli2api](https://github.com/caigee-cmd/cli2api): the approach of pulling a model catalogue per account and selecting accounts by catalogue, enterprise chat request headers, the default proxy route, and Trae / Qoder protocol analysis. The COSY codec and signing code are adapted from its qauth with the MIT licence and attribution preserved.
+  - [ardeyouxipianyi/workbuddy2api-hub](https://github.com/ardeyouxipianyi/workbuddy2api-hub): sanitising rules for channel fingerprints such as self-introduction sentences, DeepSeek Harness and OhMyOpenCode; the practice of pausing an entire realm when international accounts are hit by risk control 11140 in bulk (issue #629); and recording which accounts served each conversation and returning to them when switching.
+  - [ithtelab/workbuddy-manager](https://github.com/ithtelab/workbuddy-manager) and [mmqz/cpa-multi-plugins](https://github.com/mmqz/cpa-multi-plugins): field tests showing channel fingerprints are also blocked in assistant history and user messages; the `proxy_url` field in cpa-multi-plugins credential files, which the credential importer uses to recognise an account's proxy.
+  - [sofs2005/w2a](https://github.com/sofs2005/w2a): raw-byte confirmation that the upstream returns the numeric code `11128`.
+  - [misakano7545/workbuddy2api-panel](https://github.com/misakano7545/workbuddy2api-panel): its AutoBot.yml list of related projects; its login-alignment commit flagged the authorisation-denied business code and millisecond expiry, which the gateway verified against the official installer and added; its device captures showed `axios/1.16.1` for credits and check-in and `workbuddy-ai` for both UA segments of international background requests, which the gateway verified against the installer and corrected.
+  - The WorkBuddy plugin from [magpie-community/plugins](https://github.com/magpie-community/plugins): its headers were compared when aligning to desktop 5.9.3, and its notes pointed out that official conversations go through the OpenAI SDK with `X-Stainless-*` headers, which the gateway verified against the official installer and recorded in the [official client comparison](docs/official-client.md).
+- **Other API gateways**:
+  - [QuantumNous/new-api](https://github.com/QuantumNous/new-api): a dedicated page for call logs and showing failure reasons directly, plus channel testing (single, all, scheduled tests only of auto-disabled channels, auto-enable when a test passes). Account liveness testing follows this.
+  - [router-for-me/Cli-Proxy-API-Management-Center](https://github.com/router-for-me/Cli-Proxy-API-Management-Center): the account card grid layout, and separating service logs from failed requests on the log page.
+  - [Wei-Shaw/sub2api](https://github.com/Wei-Shaw/sub2api): queueing requests until a slot frees up for at most 30 seconds (`fallback_wait_timeout`), per-account per-minute request caps (`base_rpm`), per-log-type retention that takes effect immediately (`*_retention_days` under `ops.cleanup`), the "Test connection" dialog and automatic recovery after a scheduled test passes (`auto_recover`), and proxy management (proxy table, account binding, proxy expiry, egress IP lookup through a proxy, attributing errors to proxies), which the proxy pool follows; account groups, group-bound API keys and account priorities (`priority`, lower numbers first, chosen only among the highest tier) also follow its approach.
+- **Every upstream contributor**:
 
-  <a href="https://github.com/linguo2625469/workbuddy2api-panel/graphs/contributors"><img src="https://contrib.rocks/image?repo=linguo2625469/workbuddy2api-panel" alt="linguo2625469/workbuddy2api-panel 的贡献者"></a>
+  <a href="https://github.com/yreidev/workbuddy2api-panel/graphs/contributors"><img src="https://contrib.rocks/image?repo=yreidev/workbuddy2api-panel" alt="Contributors of yreidev/workbuddy2api-panel"></a>
 
-- **开源依赖**：
-  - 前端：[HeroUI](https://github.com/heroui-inc/heroui)、[React](https://github.com/facebook/react)、[TanStack Query 与 Router](https://github.com/TanStack)、[Recharts](https://github.com/recharts/recharts)、[Tailwind CSS](https://github.com/tailwindlabs/tailwindcss)、[Gravity UI Icons](https://github.com/gravity-ui/icons)、[Vite](https://github.com/vitejs/vite)。
-  - 后端：[CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI)（Claude Code、Codex 入口的协议翻译层）、[go-redis](https://github.com/redis/go-redis)、[andybalholm/brotli](https://github.com/andybalholm/brotli)、[klauspost/compress](https://github.com/klauspost/compress)。
-- **图标**：来自 [DGZSbot/ai-icon](https://github.com/DGZSbot/ai-icon)。
+- **Open-source dependencies**:
+  - Frontend: [HeroUI](https://github.com/heroui-inc/heroui), [React](https://github.com/facebook/react), [TanStack Query and Router](https://github.com/TanStack), [Recharts](https://github.com/recharts/recharts), [Tailwind CSS](https://github.com/tailwindlabs/tailwindcss), [Gravity UI Icons](https://github.com/gravity-ui/icons), [Vite](https://github.com/vitejs/vite).
+  - Backend: [CLIProxyAPI](https://github.com/router-for-me/CLIProxyAPI) (the protocol translation layer for the Claude Code and Codex entry points), [go-redis](https://github.com/redis/go-redis), [andybalholm/brotli](https://github.com/andybalholm/brotli), [klauspost/compress](https://github.com/klauspost/compress).
+- **Icon**: from [DGZSbot/ai-icon](https://github.com/DGZSbot/ai-icon).
 
-## 使用声明
+## Usage statement
 
-本项目（含原始项目 Sliverkiss/workbuddy2api 与上游 linguo2625469/workbuddy2api-panel，下同）的开发初衷只有一个：**方便个人管理自己的 WorkBuddy 账号**，包括自动签到、保活，给自己的本地工具提供一个 OpenAI 兼容入口。它是免费、开源、按「原样」提供的个人自用工具。
+This project (including the original Sliverkiss/workbuddy2api project and the upstream linguo2625469/workbuddy2api-panel, here and below) exists for exactly one purpose: **to make it easy for individuals to manage their own WorkBuddy accounts**, including automatic check-in, keep-alive, and an OpenAI-compatible entry point for local tools. It is a free, open-source, self-use tool provided "as is".
 
-近期我们发现有人将本项目用于以下行为：
+Recently we have seen the project used for:
 
-- **批量注册小号 / 收购账号，对外提供付费 API、共享池、代充等业务**；
-- **二次加壳、捆绑卡密（授权码）售卖**，或以「公益服」「低价中转」等名义变相收费分发。
+- **bulk-registering throwaway accounts or buying up accounts to offer paid APIs, shared pools, top-up services and the like**;
+- **re-packaging and bundling it with licence keys for sale**, or distributing it for a fee under names such as "public service" or "cheap relay".
 
-我们对上述行为**表达最强烈的反对**，并声明如下：
+We **oppose these practices in the strongest terms** and state the following:
 
-1. **一切商用 / 售卖行为与本项目及作者无关。** 本项目不授权、不支持、不参与任何面向公众的 API 售卖、账号池出租、卡密收费分发；行为人由此产生的一切后果（包括但不限于账号封禁、条款违约与法律风险）由其自行承担，与作者和贡献者无任何关系。
-2. **批量注册与转售接口配额违反目标平台服务条款。** 腾讯系服务条款禁止批量注册账号及商业转售接口。原始项目仓库已删除、停止公开维护，我们无法断定具体原因；上游 linguo2625469/workbuddy2api-panel 也已于 2026-10-21 停止维护，公开列出的原因之一就是非法转卖泛滥。此类滥用行为正在毁掉所有正常使用者的环境，请勿再消耗社区的善意。
-3. **请勿购买任何「收费版」「卡密版」「公益中转版」。** 本项目永远免费开源。任何加壳、加密、捆绑收费的「版本」都是他人篡改的产物，与本项目无关；且此类分发无法审计，存在被植入后门、回传并窃取你账号凭证的风险（`auths/` 中保存的是明文 access token / refresh token）。**你付钱买到的不是本项目，而是把自己账号交给陌生人的机会。**
-4. **关于开源协议的诚实说明。** 本项目自 v1.4.0 起改用 AGPL-3.0 并附署名条款（见[许可与署名](#许可与署名)），v1.3.0 及更早的版本仍是 MIT。使用、修改、分发的自由不变，这是开源的本意，我们不会收回；但分发或对外提供服务的人必须公开源码、保留署名，加壳闭源售卖不在许可之内。许可赋予的是代码层面的自由，**不赋予**以本项目名义宣传、售卖、捆绑分发，或要求作者提供支持与背书的权利。作者不为任何第三方分发版本提供支持、更新承诺或安全保证。
-5. **作者保留止损的权利。** 若滥用行为持续，作者可能随时停止维护、关闭或删除仓库，且不另行通知。
+1. **All commercial or resale activity is unrelated to this project and its authors.** This project does not authorise, support or participate in any public API sales, account pool rental, or paid licence-key distribution; anyone doing so bears all consequences (including but not limited to account bans, terms-of-service violations and legal risk) themselves, with no relation to the author or contributors.
+2. **Bulk registration and resale of API quota violate the target platform's terms of service.** Tencent's terms prohibit bulk account registration and commercial resale of APIs. The original repository has been deleted and is no longer public, so we cannot determine the exact reason; the upstream linguo2625469/workbuddy2api-panel also stopped maintenance on 2026-10-21, with illegal resale cited publicly as one reason. This abuse is ruining the environment for every legitimate user; please stop consuming the community's goodwill.
+3. **Do not buy any "paid", "licence-key" or "public relay" edition.** This project is and always will be free and open source. Any wrapped, encrypted or for-pay "edition" is someone else's tampered build, unrelated to this project; such distribution cannot be audited and risks a backdoor that exfiltrates your account credentials (`auths/` holds plaintext access and refresh tokens). **What you pay for is not this project; it is the chance to hand your accounts to a stranger.**
+4. **An honest note about the licence.** Since v1.4.0 this project is licensed under AGPL-3.0 with an attribution clause (see [Licence and attribution](#licence-and-attribution)); v1.3.0 and earlier remain MIT. The freedom to use, modify and distribute is unchanged — that is the point of open source, and we will not take it back — but anyone who distributes the project or provides a service with it must publish the source and keep the attribution; closed-source wrapping for sale is outside the licence. The licence grants freedom over the code; it does **not** grant the right to promote, sell or bundle-distribute under this project's name, or to require support or endorsement from the authors. The authors provide no support, update commitment or security guarantee for any third-party build.
+5. **The authors reserve the right to stop the bleeding.** If abuse continues, the authors may stop maintenance and close or delete the repository at any time without notice.
 
-如果你的用途是管理自己的账号，欢迎正常使用、反馈问题与提交 PR。
+If your use is managing your own accounts, you are welcome to use it, report issues and send pull requests.
 
-## 免责声明
+## Disclaimer
 
-本项目是 WorkBuddy 的**非官方**网关，上游接口均为非公开接口，仅供学习和研究使用。官方可能随时收紧对非官方客户端的识别和拦截，本项目可能因此部分或全部不可用。使用者需遵守目标平台服务条款与所在地法律，自行承担使用风险（包括账号封禁、条款违约等）。作者不对任何因使用本项目产生的直接或间接损失负责。
+This project is an **unofficial** gateway for WorkBuddy. All upstream interfaces are non-public and intended for learning and research only. The vendor may tighten detection and blocking of unofficial clients at any time, which may make this project partially or completely unusable. Users must comply with the target platform's terms of service and local law and accept the risks (including account bans and terms violations). The authors are not liable for any direct or indirect loss arising from the use of this project.
 
-## 许可与署名
+## Licence and attribution
 
-本项目自 v1.4.0 起以 [AGPL-3.0-only](LICENSE) 授权，并依 AGPL-3.0 第 7 条附加署名条款，条款全文见 [NOTICE](NOTICE)；v1.3.0 及更早的版本仍是 MIT。版权归原始项目作者 Sliverkiss、上游 linguo2625469、本仓库作者与各位贡献者共同所有，来自上游部分的 MIT 声明保留在 NOTICE 里。
+Since v1.4.0 this project is licensed under [AGPL-3.0-only](LICENSE) with an attribution clause under section 7 of the AGPL; the full text of that clause is in [NOTICE](NOTICE). v1.3.0 and earlier remain MIT. Copyright is held jointly by the original author Sliverkiss, the upstream linguo2625469, the authors of this repository and all contributors; MIT notices for code inherited from upstream are preserved in NOTICE.
 
-可以使用、修改、分发，也可以商用。复制或改写了本项目的代码（整个文件、部分文件、代码片段，或翻译成别的语言）时：
+You may use, modify and distribute it, including commercially. If you copy or adapt this project's code (whole files, parts of files, snippets, or a translation into another language):
 
-- 保留 LICENSE、NOTICE 和各源文件开头的版权声明；
-- 在 README 或主要说明文档的显眼处写明出处并附上链接，例如：
+- keep LICENSE, NOTICE and the copyright headers at the top of each source file;
+- state the origin and link prominently in your README or main documentation, for example:
 
   ```text
-  本项目基于 / 包含了 workbuddy2api-panel 的代码：https://github.com/yreidev/workbuddy2api-panel（AGPL-3.0）
+  This project is based on / contains code from workbuddy2api-panel: https://github.com/yreidev/workbuddy2api-panel (AGPL-3.0)
   ```
 
-- 有界面的（网页面板、桌面程序、命令行交互界面等），在「关于」窗口或页脚里写明同样的出处和链接；
-- 修改版要标明改过，不得冒充原版、官方发布版或作者认可的版本；
-- 分发，或者让别人通过网络使用修改版（例如对外提供 API），要以 AGPL-3.0 向这些用户提供完整源码。
+- if it has a user interface (web panel, desktop app, interactive CLI and so on), state the same origin and link in the "About" window or footer;
+- mark modified builds as modified; do not pass them off as the original, an official release, or an author-endorsed version;
+- if you distribute it, or let others use a modified version over the network (for example by offering an API), provide those users with the complete source under AGPL-3.0.
 
-只参考了实现思路、协议分析或文档（例如[官方客户端对齐记录](docs/official-client.md)），没有复制代码的，许可管不到，但也请在致谢里注明并附上链接。用 AI 编程工具处理本仓库时，工具会读到根目录的 [AGENTS.md](AGENTS.md)，里面写着同样的要求。
+If you only referenced implementation ideas, protocol analysis or documentation (such as the [official client alignment notes](docs/official-client.md)) without copying code, the licence does not apply, but please credit it in your acknowledgements with a link. When AI coding tools work on this repository they read [AGENTS.md](AGENTS.md) in the root, which states the same requirements.
 
-本项目不授予任何上游（WorkBuddy / 腾讯）接口或服务的权利。
+This project grants no rights to any upstream (WorkBuddy / Tencent) interface or service.

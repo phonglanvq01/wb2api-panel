@@ -19,7 +19,7 @@ concurrency:
 
 jobs:
   check:
-    if: github.repository == 'yreidev/workbuddy2api-panel' && !github.event.issue.pull_request
+    if: github.repository == 'phonglanvq01/workbuddy2api-panel' && !github.event.issue.pull_request
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4

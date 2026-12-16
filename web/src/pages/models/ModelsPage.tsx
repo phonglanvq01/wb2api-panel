@@ -10,6 +10,7 @@ import {
 } from '@heroui/react'
 import { useQueryClient } from '@tanstack/react-query'
 import { dateTime, fmtK, timeMs } from '../../lib/format'
+import { t } from '../../lib/i18n'
 import {
   blockedFromConfig, EMPTY_MODEL_FILTER, filterModels, hiddenFromConfig, hiddenModelSet, modelAvailability, modelBlockState, probeFor,
   type Capability, type EffortFilter, type ModelAvailability, type ModelBlockState, type ModelFilter, type ModelSort, type PromoFilter, type RealmFilter,
@@ -232,8 +233,8 @@ export function ModelsPage() {
         title="模型能力"
         desc={
           <>
-            汇总已启用账号的模型目录；未提供的价格、思考档位与输出上限显示未知，目录存在不代表实际可用。
-            {list.length > 0 && <> {unblockedCount} 个可用{blockedCount > 0 ? `（另 ${blockedCount} 个已屏蔽）` : ''} · 已刷新降级缓存{hit ? ' · ' + hit + ' 个有实测上限' : ''}</>}
+            {t('汇总已启用账号的模型目录；未提供的价格、思考档位与输出上限显示未知，目录存在不代表实际可用。')}
+            {list.length > 0 && ` ${t('{0} 个可用{1} · 已刷新降级缓存{2}', unblockedCount, blockedCount > 0 ? t('（另 {0} 个已屏蔽）', blockedCount) : '', hit ? ' · ' + hit + t(' 个有实测上限') : '')}`}
           </>
         }
         actions={<BusyButton size="sm" variant="secondary" busy={models.isFetching} onPress={refresh}>重新获取</BusyButton>}

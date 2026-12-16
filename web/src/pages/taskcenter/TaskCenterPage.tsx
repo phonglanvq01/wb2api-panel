@@ -9,6 +9,7 @@ import { Button, Chip, Label, ListBox, ProgressBar, Select, toast } from '@herou
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { post } from '../../lib/api'
 import { timeMs } from '../../lib/format'
+import { t } from '../../lib/i18n'
 import { toastError } from '../../lib/hooks'
 import { useHasProviderData, qk, useAccountNames, useQueue } from '../../lib/queries'
 import { growthTitles } from '../../lib/tasks'
@@ -125,7 +126,7 @@ export function TaskCenterPage() {
   return (
     <>
       <Panel
-        title={<>{multiPlatform && 'WorkBuddy '}成长任务队列{total > 0 && <span className="ml-2 text-sm font-normal text-muted">{total} 项</span>}</>}
+        title={<>{multiPlatform && 'WorkBuddy '}{t('成长任务队列')}{total > 0 && <span className="ml-2 text-sm font-normal text-muted">{t('{0} 项', total)}</span>}</>}
         actions={
           <>
             <Button size="sm" variant="ghost" onPress={() => setCompensation(true)}>积分补偿</Button>
@@ -133,7 +134,7 @@ export function TaskCenterPage() {
             <Select aria-label="并发" value={conc} onChange={(v) => v != null && setConc(String(v))} className="w-28">
               <Label className="sr-only">并发</Label>
               <Select.Trigger>
-                <Select.Value>{({ defaultChildren }) => <>并发 {defaultChildren}</>}</Select.Value>
+                <Select.Value>{() => `${t('并发')} ${conc}`}</Select.Value>
                 <Select.Indicator />
               </Select.Trigger>
               <Select.Popover>

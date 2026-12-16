@@ -18,6 +18,7 @@ import {
   ALL_FIELDS, CONFIG_TABS, changedFields, fromForm, tabOfField, toForm, validateField, type FieldDef, type FormValues,
 } from '../../lib/config'
 import { toastError } from '../../lib/hooks'
+import { t } from '../../lib/i18n'
 import { useHasProviderData, qk, useConfig, useLogStorage } from '../../lib/queries'
 import type { SaveConfigResp } from '../../lib/types'
 import { BusyButton, Confirm, Loaded } from '../../components/Feedback'
@@ -135,8 +136,8 @@ function ConfigForm({ path, config }: { path?: string; config: Record<string, un
 
       <FloatingActionBar open={changed.length > 0 || saving} ariaLabel="保存配置">
         <span className="text-sm text-muted">
-          改了 {changed.length} 项
-          {restartChanged > 0 && <span className="text-warning">，其中 {restartChanged} 项需重启进程生效</span>}
+          {t('改了 {0} 项', changed.length)}
+          {restartChanged > 0 && <span className="text-warning">{t('，其中 {0} 项需重启进程生效', restartChanged)}</span>}
         </span>
         <Button size="sm" variant="secondary" isDisabled={changed.length === 0 || saving} onPress={() => setEdits({})}>放弃修改</Button>
         <BusyButton type="submit" size="sm" variant="primary" busy={saving} isDisabled={changed.length === 0}>保存配置</BusyButton>
@@ -146,7 +147,7 @@ function ConfigForm({ path, config }: { path?: string; config: Record<string, un
         open={blocker.status === 'blocked'}
         onClose={() => blocker.reset?.()}
         title="有未保存的配置改动"
-        body={`改了 ${changed.length} 项还没保存，离开后这些改动会丢失。`}
+        body={t('改了 {0} 项还没保存，离开后这些改动会丢失。', changed.length)}
         confirmLabel="放弃改动并离开"
         onConfirm={() => blocker.proceed?.()}
       />

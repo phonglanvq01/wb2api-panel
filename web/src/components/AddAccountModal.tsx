@@ -13,6 +13,7 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { creditsText } from '../lib/accounts'
 import { api, errorMessage, post, upload } from '../lib/api'
 import { copyText } from '../lib/clipboard'
+import { t } from '../lib/i18n'
 import { defaultPoolOf, poolSummary } from '../lib/proxies'
 import { qk, useProxies } from '../lib/queries'
 import { TARGETS } from '../lib/targets'
@@ -158,14 +159,14 @@ function LoginPanel({ realm, onClose }: { realm: string; onClose: () => void }) 
   }
 
   if (done) {
-    const credits = done.credits != null && done.credits >= 0 ? ' · 积分 ' + creditsText(done.credits, done.credits_total) : ''
+    const credits = done.credits != null && done.credits >= 0 ? t(' · 积分 ') + creditsText(done.credits, done.credits_total) : ''
     return (
       <Alert status="success">
         <Alert.Indicator />
         <Alert.Content>
           <Alert.Title>已添加 {done.nickname || done.uid}{done.realm === 'global' ? '（国际版）' : ''}</Alert.Title>
           <Alert.Description>
-            账号已载入池中{credits}
+            {t('账号已载入池中')}{credits}
             {notes.map((n) => <span key={n} className="block break-all">{n}</span>)}
           </Alert.Description>
         </Alert.Content>

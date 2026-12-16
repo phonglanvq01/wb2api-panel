@@ -31,7 +31,7 @@ import { NAV_ICONS } from './navIcons'
 import { UpdateBadge, UpdateNotice, type ManualPanel } from './UpdateNotice'
 
 /** 本面板的源码仓库（侧栏底部的链接） */
-const REPO = { name: 'yreidev/workbuddy2api-panel', url: 'https://github.com/yreidev/workbuddy2api-panel' }
+const REPO = { name: 'phonglanvq01/workbuddy2api-panel', url: 'https://github.com/phonglanvq01/workbuddy2api-panel' }
 const SIDEBAR_MODES = ['expanded', 'collapsed'] as const
 
 export function Shell() {
