@@ -104,7 +104,7 @@ bash scripts/install-linux.sh --dry-run
 
 几点说明：
 
-- **查看生成的管理员密钥**：脚本不会把 `api_key` 明文打印到终端或日志，首次启动后执行 `grep api_key ~/.local/share/workbuddy2api/data/config.json` 查看。
+- **查看管理员密钥**：脚本不会把 `api_key` 明文打印到终端或日志。配置文件里 `api_key` 始终保存为 `sha256:<hex>` 哈希，`grep api_key ~/.local/share/workbuddy2api/data/config.json` 看到的是哈希，不能还原成明文；首次自动生成配置时明文只在启动日志里打印一次（`journalctl --user -u workbuddy2api | grep api_key`）。忘了明文就在面板「配置 → 服务 → API 密钥」重新设一个（保存后同样只存哈希），或者清空 `api_key` 关闭鉴权。
 - **日常管理**：`systemctl --user status workbuddy2api`、`journalctl --user -u workbuddy2api -f`、`systemctl --user restart workbuddy2api`。若希望退出登录后继续运行，可执行 `loginctl enable-linger $(id -un)`（可能需要管理员授权）。
 - **重复运行即安全升级**：再次执行脚本会先停服替换主程序，不触碰 `auths/` 与 `data/`；主程序启动时如检测到比旧版面板一键更新（`data/bin/`）更新的版本，会自动以主程序为准并清理旧缓存。
 - **systemd 单元与一键更新 / Qoder UMID 兼容**：用户级单元不启用 `ProtectSystem` / `ProtectHome` / `MemoryDenyWriteExecute`，也不对 `data/` 设 `NoExecPaths`，以兼容面板一键更新原地 `execve` 与 Qoder UMID helper 执行；仓库另提供系统级参考模板 [`deploy/systemd/workbuddy2api.service`](../deploy/systemd/workbuddy2api.service)（需要 root 时可自行改用）。

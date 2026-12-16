@@ -25,7 +25,7 @@ function runScript(args, env = {}) {
   })
 }
 
-test('install-linux.sh 语法合法且包含 AGPL-3.0 SPDX 声明头', () => {
+test('install-linux.sh is valid bash and keeps the AGPL-3.0 SPDX header', () => {
   execFileSync('bash', ['-n', SCRIPT], { stdio: 'pipe' })
   const scriptHead = readFileSync(SCRIPT, 'utf8').split('\n').slice(0, 6).join('\n')
   assert.match(scriptHead, /^#!\/usr\/bin\/env bash\n/)
@@ -42,7 +42,7 @@ test('install-linux.sh 语法合法且包含 AGPL-3.0 SPDX 声明头', () => {
   assert.doesNotMatch(unit, /^NoExecPaths=/m)
 })
 
-test('dry-run 默认 latest 与指定版本/架构/参数渲染正确', () => {
+test('dry-run renders latest and pinned versions/arch/options correctly', () => {
   const env = { HOME: '/home/tester', XDG_DATA_HOME: '', XDG_CONFIG_HOME: '', WB2A_ARCH: 'x86_64' }
   const dir = '/home/tester/.local/share/workbuddy2api'
   const outLatest = runScript(['--dry-run'], env)
@@ -75,7 +75,7 @@ test('dry-run 默认 latest 与指定版本/架构/参数渲染正确', () => {
   assert.doesNotMatch(outRoot, /ProtectHome/)
 
   const outNoSystemd = runScript(['--dry-run', '--no-systemd'], env)
-  assert.match(outNoSystemd, /跳过（--no-systemd）/)
+  assert.match(outNoSystemd, /skipped \(--no-systemd\)/)
   assert.doesNotMatch(outNoSystemd, /\[Unit\]/)
 
   // systemd % specifier 转义：代理密码含 %40 与目录含 % 须转义为 %%
@@ -91,7 +91,7 @@ test('dry-run 默认 latest 与指定版本/架构/参数渲染正确', () => {
   assert.match(outPct, /^Environment=ALL_PROXY=http:\/\/user:p%%40ss@127\.0\.0\.1:7890$/m)
 })
 
-test('install-linux.sh 使用用户级 systemd（无需 root）', () => {
+test('install-linux.sh uses user-level systemd (no root)', () => {
   const src = readFileSync(SCRIPT, 'utf8')
   assert.match(src, /systemctl --user daemon-reload/)
   assert.match(src, /systemctl --user enable --now/)
@@ -101,12 +101,12 @@ test('install-linux.sh 使用用户级 systemd（无需 root）', () => {
   assert.doesNotMatch(src, /chown -R "\$\{RUN_USER\}:\$\{RUN_GROUP\}"/)
 })
 
-test('卸载 dry-run 与非法参数边界校验', () => {
+test('uninstall dry-run and invalid argument validation', () => {
   const keep = runScript(['--dry-run', '--uninstall', '--dir', '/opt/wb'])
-  assert.match(keep, /保留 \/opt\/wb\/auths 与 \/opt\/wb\/data/)
+  assert.match(keep, /keep \/opt\/wb\/auths and \/opt\/wb\/data/)
 
   const purge = runScript(['--dry-run', '--uninstall', '--purge', '--dir', '/opt/wb'])
-  assert.match(purge, /彻底删除 \/opt\/wb（含 auths\/ 与 data\/）/)
+  assert.match(purge, /purge \/opt\/wb entirely \(including auths\/ and data\/\)/)
 
   const badCases = [
     ['--purge'],
@@ -125,12 +125,12 @@ test('卸载 dry-run 与非法参数边界校验', () => {
     ['--unknown-flag'],
   ]
   for (const args of badCases) {
-    assert.throws(() => runScript(['--dry-run', ...args], { WB2A_ARCH: 'x86_64' }), `应拒绝非法参数: ${args.join(' ')}`)
+    assert.throws(() => runScript(['--dry-run', ...args], { WB2A_ARCH: 'x86_64' }), `should reject invalid args: ${args.join(' ')}`)
   }
-  assert.throws(() => runScript(['--dry-run'], { WB2A_ARCH: 'mips64' }), /暂不支持的 Linux 架构/)
+  assert.throws(() => runScript(['--dry-run'], { WB2A_ARCH: 'mips64' }), /unsupported Linux architecture/)
 })
 
-test('离线 --no-systemd 完整安装、SHA-256 校验、原地升级保数据与卸载', (t) => {
+test('offline --no-systemd install, SHA-256 verification, in-place upgrade keeps data, uninstall', (t) => {
   const work = mkdtempSync(join(tmpdir(), 'wb2a-install-test-'))
   t.after(() => rmSync(work, { recursive: true, force: true }))
 
@@ -181,7 +181,7 @@ cp "${serveDir}/\${name}" "$out"
 
   // 1. 首次安装
   const installOut = runScript(['--version', '1.14.0', '--dir', installDir, '--no-systemd'], env)
-  assert.match(installOut, /SHA-256 校验通过/)
+  assert.match(installOut, /SHA-256 verified/)
   assert.match(installOut, /grep api_key/)
   assert.equal(existsSync(join(installDir, 'wb2api')), true)
   assert.equal(existsSync(join(installDir, 'LICENSE')), true)
@@ -198,7 +198,7 @@ cp "${serveDir}/\${name}" "$out"
 
   // 2. 篡改 checksums.txt 必须拒绝安装
   writeFileSync(join(serveDir, 'checksums.txt'), `${'0'.repeat(64)}  ${archiveName}\n`)
-  assert.throws(() => runScript(['--version', '1.14.0', '--dir', installDir, '--no-systemd'], env), /SHA-256 校验失败/)
+  assert.throws(() => runScript(['--version', '1.14.0', '--dir', installDir, '--no-systemd'], env), /SHA-256 mismatch/)
 
   // 3. 恢复正确校验并升级，确认输出不泄露明文密钥、数据保留
   writeFileSync(join(pkgSrc, 'wb2api'), '#!/bin/sh\necho v2\n', { mode: 0o755 })

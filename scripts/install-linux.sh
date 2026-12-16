@@ -3,12 +3,13 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
-# Linux 用户级 systemd 一键安装 / 原地升级 / 卸载脚本（无需 root / sudo）。
-# 从 GitHub Releases 下载对应架构的二进制压缩包并强制校验 checksums.txt（SHA-256），
-# 保留 LICENSE / NOTICE，创建 auths/、data/、data/qoder-umid/sdk 及 .config 软链。
+# Linux user-level systemd installer / in-place upgrade / uninstall (no root or sudo required).
+# Downloads the matching architecture archive from GitHub Releases and enforces checksums.txt
+# (SHA-256), keeps LICENSE / NOTICE, and creates auths/, data/, data/qoder-umid/sdk plus the
+# .config symlink.
 set -euo pipefail
 
-HOME="${HOME:?HOME 未设置，无法确定用户级安装目录}"
+HOME="${HOME:?HOME is not set; cannot determine the per-user install directory}"
 REPO="${WB2A_REPO:-phonglanvq01/workbuddy2api-panel}"
 VERSION="latest"
 INSTALL_DIR="${WB2A_INSTALL_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/workbuddy2api}"
@@ -31,31 +32,32 @@ trap cleanup EXIT
 
 usage() {
   cat <<'EOF'
-WorkBuddy2API Panel Linux 一键安装脚本
+WorkBuddy2API Panel — Linux one-shot installer
 
-用法：
-  bash scripts/install-linux.sh [选项]
+Usage:
+  bash scripts/install-linux.sh [options]
 
-用户级 systemd（systemctl --user）安装，不需要 sudo：
-  服务单元写到 ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/<service>.service，
-  默认安装目录为 ${XDG_DATA_HOME:-$HOME/.local/share}/workbuddy2api。
+Installs as a user-level systemd service (systemctl --user); sudo is not needed.
+The unit is written to ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/<service>.service
+and the default install directory is ${XDG_DATA_HOME:-$HOME/.local/share}/workbuddy2api.
 
-选项：
-  --version <ver>     指定版本（默认 latest；可填如 1.14.0、v1.14.0、1.14.0-rc.1）
-  --dir <path>        安装目录（默认 ~/.local/share/workbuddy2api，须为绝对路径）
-  --service <name>    用户级 systemd 服务名（默认 workbuddy2api）
-  --listen <addr>     监听地址（写入 systemd 的 WB2A_LISTEN，如 127.0.0.1:7863）
-  --proxy <url>       下载与服务出站代理（如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080）
-  --no-systemd        仅下载校验并解包布置目录，不写 systemd 单元也不启动服务
-  --uninstall         卸载服务与主程序（默认保留 auths/ 与 data/ 数据）
-  --purge             与 --uninstall 联用，连同安装目录下的 auths/ 与 data/ 一并删除
-  --dry-run           仅打印安装/卸载计划与 systemd 服务内容，不联网也不改本机文件
-  -h, --help          显示本帮助
+Options:
+  --version <ver>     Release to install (default: latest; accepts 1.14.0, v1.14.0, 1.14.0-rc.1)
+  --dir <path>        Install directory (default ~/.local/share/workbuddy2api, must be absolute)
+  --service <name>    User-level systemd service name (default workbuddy2api)
+  --listen <addr>     Listen address, written as WB2A_LISTEN (e.g. 127.0.0.1:7863)
+  --proxy <url>       Proxy for downloads and outbound traffic (e.g. http://127.0.0.1:7890,
+                      socks5h://127.0.0.1:1080)
+  --no-systemd        Only download, verify and unpack; do not write a unit or start the service
+  --uninstall         Remove the service and binary (auths/ and data/ are kept by default)
+  --purge             Use with --uninstall to also delete auths/ and data/ in the install dir
+  --dry-run           Print the install/uninstall plan and the unit file; no network, no changes
+  -h, --help          Show this help
 EOF
 }
 
 die() {
-  echo "错误：$*" >&2
+  echo "Error: $*" >&2
   exit 1
 }
 
@@ -63,7 +65,7 @@ require_value() {
   local opt="$1"
   local val="${2:-}"
   if [[ -z "$val" || "$val" == -* ]]; then
-    die "参数 ${opt} 需要一个值"
+    die "option ${opt} requires a value"
   fi
 }
 
@@ -71,7 +73,7 @@ reject_unsafe_chars() {
   local name="$1"
   local val="$2"
   if [[ "$val" =~ [[:space:][:cntrl:]] ]]; then
-    die "参数 ${name} 不能包含空白或控制字符"
+    die "option ${name} must not contain whitespace or control characters"
   fi
 }
 
@@ -149,7 +151,7 @@ parse_args() {
         exit 0
         ;;
       *)
-        die "未知参数：$1（用 --help 查看用法）"
+        die "unknown option: $1 (run --help for usage)"
         ;;
     esac
   done
@@ -157,17 +159,17 @@ parse_args() {
 
 validate_args() {
   if [[ "$PURGE" -eq 1 && "$UNINSTALL" -ne 1 ]]; then
-    die "--purge 必须与 --uninstall 一起使用"
+    die "--purge must be used together with --uninstall"
   fi
 
   reject_unsafe_chars "--version" "$VERSION"
   if [[ "$VERSION" != "latest" && ! "$VERSION" =~ ^v?[0-9]+\.[0-9]+\.[0-9]+([.-][0-9A-Za-z.-]+)?$ ]]; then
-    die "--version 格式不合法：$VERSION（应为 latest 或语义化版本号，如 1.14.0）"
+    die "invalid --version: $VERSION (expected latest or a semantic version such as 1.14.0)"
   fi
 
   reject_unsafe_chars "--dir" "$INSTALL_DIR"
   if [[ "$INSTALL_DIR" != /* ]]; then
-    die "--dir 必须是绝对路径：$INSTALL_DIR"
+    die "--dir must be an absolute path: $INSTALL_DIR"
   fi
   while [[ "$INSTALL_DIR" == *//* ]]; do
     INSTALL_DIR="${INSTALL_DIR//\/\//\/}"
@@ -176,16 +178,16 @@ validate_args() {
     INSTALL_DIR="${INSTALL_DIR%/}"
   done
   if [[ -z "$INSTALL_DIR" ]]; then
-    die "--dir 不能为根目录 /"
+    die "--dir cannot be the root directory /"
   fi
   if [[ "/${INSTALL_DIR}/" == */../* || "/${INSTALL_DIR}/" == */./* ]]; then
-    die "--dir 不能包含 . 或 .. 路径段：$INSTALL_DIR"
+    die "--dir must not contain . or .. path segments: $INSTALL_DIR"
   fi
 
   reject_unsafe_chars "--service" "$SERVICE_NAME"
   SERVICE_NAME="${SERVICE_NAME%.service}"
   if [[ -z "$SERVICE_NAME" || ! "$SERVICE_NAME" =~ ^[A-Za-z0-9._@-]+$ ]]; then
-    die "--service 服务名不合法：$SERVICE_NAME"
+    die "invalid --service name: $SERVICE_NAME"
   fi
 
   if [[ -n "$LISTEN_ADDR" ]]; then
@@ -201,7 +203,7 @@ detect_arch() {
   case "$raw" in
     x86_64|amd64) ARCH="amd64" ;;
     aarch64|arm64) ARCH="arm64" ;;
-    *) die "暂不支持的 Linux 架构：${raw}（目前提供 linux/amd64 与 linux/arm64 预编译包）" ;;
+    *) die "unsupported Linux architecture: ${raw} (prebuilt packages are provided for linux/amd64 and linux/arm64)" ;;
   esac
 }
 
@@ -235,7 +237,7 @@ render_service() {
 # 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 [Unit]
-Description=WorkBuddy2API Panel 网关服务（用户级 systemd）
+Description=WorkBuddy2API Panel gateway (user-level systemd)
 Documentation=https://github.com/phonglanvq01/workbuddy2api-panel
 After=network-online.target
 Wants=network-online.target
@@ -271,7 +273,7 @@ UNITEOF
 }
 
 require_cmd() {
-  command -v "$1" >/dev/null 2>&1 || die "缺少依赖命令：$1"
+  command -v "$1" >/dev/null 2>&1 || die "missing required command: $1"
 }
 
 compute_sha256() {
@@ -281,7 +283,7 @@ compute_sha256() {
   elif command -v shasum >/dev/null 2>&1; then
     shasum -a 256 "$file" | awk '{print $1}'
   else
-    die "缺少 sha256sum 或 shasum，无法校验压缩包完整性"
+    die "neither sha256sum nor shasum is available; cannot verify the archive"
   fi
 }
 
@@ -301,11 +303,11 @@ unit_path() {
 
 print_dry_run_uninstall() {
   cat <<EOF
-[dry-run] 计划执行卸载：
-  安装目录：${INSTALL_DIR}
-  systemd：$([[ "$NO_SYSTEMD" -eq 1 ]] && echo "跳过（--no-systemd）" || echo "停止、禁用并删除 $(unit_path)")
-  删除文件：wb2api、LICENSE、NOTICE、README.md、config.example.json、internal/providers/**/NOTICE
-  数据目录：$([[ "$PURGE" -eq 1 ]] && echo "彻底删除 ${INSTALL_DIR}（含 auths/ 与 data/）" || echo "保留 ${INSTALL_DIR}/auths 与 ${INSTALL_DIR}/data")
+[dry-run] planned uninstall:
+  Install directory: ${INSTALL_DIR}
+  systemd: $([[ "$NO_SYSTEMD" -eq 1 ]] && echo "skipped (--no-systemd)" || echo "stop, disable and remove $(unit_path)")
+  Files to remove: wb2api, LICENSE, NOTICE, README.md, config.example.json, internal/providers/**/NOTICE
+  Data: $([[ "$PURGE" -eq 1 ]] && echo "purge ${INSTALL_DIR} entirely (including auths/ and data/)" || echo "keep ${INSTALL_DIR}/auths and ${INSTALL_DIR}/data")
 EOF
 }
 
@@ -329,7 +331,7 @@ do_uninstall() {
     if [[ -d "$INSTALL_DIR" ]]; then
       rm -rf "$INSTALL_DIR"
     fi
-    echo "已完成彻底卸载，已删除 ${INSTALL_DIR}（含 auths/ 与 data/）。"
+    echo "Purge complete: removed ${INSTALL_DIR} (including auths/ and data/)."
     return
   fi
 
@@ -345,31 +347,31 @@ do_uninstall() {
   rmdir "${INSTALL_DIR}/internal/providers" 2>/dev/null || true
   rmdir "${INSTALL_DIR}/internal" 2>/dev/null || true
 
-  echo "已卸载主程序与服务；已保留数据目录："
+  echo "Uninstalled the binary and service; kept the data directories:"
   echo "  - ${INSTALL_DIR}/auths"
   echo "  - ${INSTALL_DIR}/data"
-  echo "如需彻底清除全部数据，请加 --purge 重新执行。"
+  echo "To wipe all data, run again with --purge."
 }
 
 print_dry_run_install() {
   cat <<EOF
-[dry-run] 计划执行安装/升级：
-  仓库：${REPO}
-  架构：linux/${ARCH}
-  版本标签：${RELEASE_TAG}
-  压缩包地址：${ARCHIVE_URL}
-  校验文件：${CHECKSUMS_URL}（强制 SHA-256 校验）
-  安装目录：${INSTALL_DIR}
-  目录布置：${INSTALL_DIR}/auths（0700）、${INSTALL_DIR}/data（0700）、${INSTALL_DIR}/data/qoder-umid/sdk（0700）
-  SDK 软链：${INSTALL_DIR}/.config -> ${INSTALL_DIR}/data/qoder-umid/sdk
-  随包保留：wb2api、LICENSE、NOTICE、README.md、config.example.json、internal/providers/**/NOTICE
-  运行用户：当前用户（systemd --user，无需 sudo）
-  systemd：$([[ "$NO_SYSTEMD" -eq 1 ]] && echo "跳过（--no-systemd）" || echo "写入 $(unit_path) 并执行 systemctl --user enable --now")
-  查看密钥命令（不打印明文）：grep api_key ${INSTALL_DIR}/data/config.json
+[dry-run] planned install/upgrade:
+  Repository: ${REPO}
+  Architecture: linux/${ARCH}
+  Release tag: ${RELEASE_TAG}
+  Archive: ${ARCHIVE_URL}
+  Checksums: ${CHECKSUMS_URL} (SHA-256 enforced)
+  Install directory: ${INSTALL_DIR}
+  Layout: ${INSTALL_DIR}/auths (0700), ${INSTALL_DIR}/data (0700), ${INSTALL_DIR}/data/qoder-umid/sdk (0700)
+  SDK symlink: ${INSTALL_DIR}/.config -> ${INSTALL_DIR}/data/qoder-umid/sdk
+  Shipped files: wb2api, LICENSE, NOTICE, README.md, config.example.json, internal/providers/**/NOTICE
+  Run as: current user (systemd --user, no sudo)
+  systemd: $([[ "$NO_SYSTEMD" -eq 1 ]] && echo "skipped (--no-systemd)" || echo "write $(unit_path) and run systemctl --user enable --now")
+  Inspect the admin key (plaintext is never printed): grep api_key ${INSTALL_DIR}/data/config.json
 EOF
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
     echo ""
-    echo "--- 预计写入的 $(unit_path) ---"
+    echo "--- unit file planned at $(unit_path) ---"
     render_service
   fi
 }
@@ -390,31 +392,31 @@ do_install() {
   local archive_file="${TMPDIR_WORK}/${ARCHIVE_NAME}"
   local checksums_file="${TMPDIR_WORK}/checksums.txt"
 
-  echo "正在下载 ${ARCHIVE_URL} ..."
+  echo "Downloading ${ARCHIVE_URL} ..."
   download_to "$ARCHIVE_URL" "$archive_file"
-  echo "正在下载校验文件 ${CHECKSUMS_URL} ..."
+  echo "Downloading checksums ${CHECKSUMS_URL} ..."
   download_to "$CHECKSUMS_URL" "$checksums_file"
 
   local expected actual
   expected="$(awk -v f="$ARCHIVE_NAME" '$2 == f || $2 == ("*" f) { print tolower($1); exit }' "$checksums_file")"
   if [[ -z "$expected" ]]; then
-    die "checksums.txt 中找不到 ${ARCHIVE_NAME} 的 SHA-256 记录，已中止安装"
+    die "no SHA-256 entry for ${ARCHIVE_NAME} in checksums.txt; aborting"
   fi
   actual="$(compute_sha256 "$archive_file" | tr 'A-F' 'a-f')"
   if [[ "$actual" != "$expected" ]]; then
-    die "SHA-256 校验失败！预期 ${expected}，实际 ${actual}"
+    die "SHA-256 mismatch: expected ${expected}, got ${actual}"
   fi
-  echo "SHA-256 校验通过：${actual}"
+  echo "SHA-256 verified: ${actual}"
 
   local unpack_dir="${TMPDIR_WORK}/unpack"
   mkdir -p "$unpack_dir"
   tar -xzf "$archive_file" -C "$unpack_dir"
-  [[ -f "${unpack_dir}/wb2api" ]] || die "压缩包内缺少 wb2api 主程序"
-  [[ -f "${unpack_dir}/LICENSE" && -f "${unpack_dir}/NOTICE" ]] || die "压缩包内缺少 LICENSE 或 NOTICE"
+  [[ -f "${unpack_dir}/wb2api" ]] || die "archive does not contain the wb2api binary"
+  [[ -f "${unpack_dir}/LICENSE" && -f "${unpack_dir}/NOTICE" ]] || die "archive does not contain LICENSE or NOTICE"
 
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
     if systemctl --user is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
-      echo "检测到旧版服务正在运行，先停止以便安全原地升级..."
+      echo "Existing service is running; stopping it for a safe in-place upgrade ..."
       systemctl --user stop "${SERVICE_NAME}.service"
     fi
   fi
@@ -423,9 +425,10 @@ do_install() {
   chmod 0755 "${INSTALL_DIR}"
   chmod 0700 "${INSTALL_DIR}/auths" "${INSTALL_DIR}/data" "${INSTALL_DIR}/data/qoder-umid/sdk"
 
-  # 官方 Qoder UMID SDK 读取 $HOME/.config/.locale_cfg；软链到 data/ 便于备份与持久化
+  # The official Qoder UMID SDK reads $HOME/.config/.locale_cfg; keep it as a symlink into
+  # data/ so it is backed up and persisted with the rest of the data.
   if [[ -e "${INSTALL_DIR}/.config" && ! -L "${INSTALL_DIR}/.config" ]]; then
-    echo "警告：${INSTALL_DIR}/.config 已存在且不是符号链接，保持原样不覆盖。" >&2
+    echo "Warning: ${INSTALL_DIR}/.config exists and is not a symlink; leaving it untouched." >&2
   else
     ln -sfn "${INSTALL_DIR}/data/qoder-umid/sdk" "${INSTALL_DIR}/.config"
   fi
@@ -448,7 +451,7 @@ do_install() {
     chmod 0644 "$up"
     systemctl --user daemon-reload
     if ! systemctl --user enable --now "${SERVICE_NAME}.service"; then
-      echo "错误：无法通过 systemctl --user 启动服务。请确认当前会话有用户级 systemd（如设置 XDG_RUNTIME_DIR=/run/user/$(id -u)）。" >&2
+      echo "Error: could not start the service via systemctl --user. Make sure this session has user-level systemd (for example XDG_RUNTIME_DIR=/run/user/$(id -u))." >&2
       exit 1
     fi
   fi
@@ -459,18 +462,18 @@ do_install() {
   fi
 
   echo ""
-  echo "安装完成（版本：${RELEASE_TAG}，架构：linux/${ARCH}，目录：${INSTALL_DIR}）。"
+  echo "Install complete (version: ${RELEASE_TAG}, architecture: linux/${ARCH}, directory: ${INSTALL_DIR})."
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
-    echo "  查看服务状态：systemctl --user status ${SERVICE_NAME}"
-    echo "  查看运行日志：journalctl --user -u ${SERVICE_NAME} -f"
-    echo "  查看管理员密钥：grep api_key ${INSTALL_DIR}/data/config.json"
-    echo "  未登录时也保持运行（可选，可能需要管理员授权）：loginctl enable-linger $(id -un)"
+    echo "  Service status: systemctl --user status ${SERVICE_NAME}"
+    echo "  Follow logs:    journalctl --user -u ${SERVICE_NAME} -f"
+    echo "  Admin key (stored as SHA-256 hash): grep api_key ${INSTALL_DIR}/data/config.json"
+    echo "  Keep running while logged out (optional, may need admin approval): loginctl enable-linger $(id -un)"
   else
-    echo "  手动启动示例：HOME=${INSTALL_DIR} ${INSTALL_DIR}/wb2api -config ${INSTALL_DIR}/data/config.json"
-    echo "  首次启动后查看管理员密钥：grep api_key ${INSTALL_DIR}/data/config.json"
+    echo "  Manual start: HOME=${INSTALL_DIR} ${INSTALL_DIR}/wb2api -config ${INSTALL_DIR}/data/config.json"
+    echo "  Admin key after first start (stored as SHA-256 hash): grep api_key ${INSTALL_DIR}/data/config.json"
   fi
-  echo "  管理面板地址：http://${listen_hint}/panel/"
-  echo "  说明：若使用 Qoder 自动设备初始化，宿主机需有 glibc 与 libstdc++（经代理初始化/刷新还需 proxychains4）；原生 ARM64 硬件尚未实测，遇不兼容可导入官方设备身份。"
+  echo "  Admin panel: http://${listen_hint}/panel/"
+  echo "  Note: Qoder automatic device initialization needs glibc and libstdc++ on the host (proxychains4 as well when refreshing through a proxy); native ARM64 hardware is not yet verified, so import an official device identity if it is incompatible."
 }
 
 main() {
