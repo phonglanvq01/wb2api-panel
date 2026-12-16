@@ -9,6 +9,7 @@ import { Alert, Button, Chip, CloseButton, Modal, Table, toast, useMediaQuery } 
 import { useQueryClient } from '@tanstack/react-query'
 import { acct, post } from '../../lib/api'
 import { toastError } from '../../lib/hooks'
+import { localized } from '../../lib/i18n-server'
 import { qk, useTasks } from '../../lib/queries'
 import { AUTO_TASKS } from '../../lib/tasks'
 import type { AcceptAllResp, AutoAllItem, AutoResult, Task } from '../../lib/types'
@@ -151,14 +152,14 @@ function TasksBody({ uid, wide, onClose }: { uid: string; wide: boolean; onClose
               Number(!!a.claimed) - Number(!!b.claimed) || Number(!!b.claimable) - Number(!!a.claimable) ||
               String(a.task_code).localeCompare(String(b.task_code)))
             if (!list.length) return <Empty title="该账号暂无任务" />
-            const guide = (t: Task) => [t.task_desc || t.description, AUTO_TASKS[t.task_code] && '可自动：' + AUTO_TASKS[t.task_code], t.jump_url && '跳转：' + t.jump_url].filter(Boolean).join('\n')
+            const guide = (t: Task) => [localized(undefined, t.task_desc || t.description), AUTO_TASKS[t.task_code] && '可自动：' + localized(undefined, AUTO_TASKS[t.task_code]), t.jump_url && '跳转：' + t.jump_url].filter(Boolean).join('\n')
             if (!wide) {
               return (
                 <ul className="flex flex-col divide-y divide-separator">
                   {list.map((t) => (
                     <li key={t.task_code} className="flex flex-col gap-1.5 py-3">
                       <div className="flex items-start justify-between gap-2">
-                        <span className="font-medium">{t.title || t.task_code}</span>
+                        <span className="font-medium">{localized(undefined, t.title) || t.task_code}</span>
                         {badge(t)}
                       </div>
                       <span className="font-mono text-xs text-muted">{t.task_code}{t.tag ? ' · ' + t.tag : ''}</span>
@@ -188,7 +189,7 @@ function TasksBody({ uid, wide, onClose }: { uid: string; wide: boolean; onClose
                         <Table.Row key={t.task_code} id={t.task_code}>
                           <Table.Cell>
                             <div className="flex max-w-md flex-col gap-0.5">
-                              <span className="font-medium">{t.title || t.task_code}</span>
+                              <span className="font-medium">{localized(undefined, t.title) || t.task_code}</span>
                               <span className="font-mono text-xs text-muted">{t.task_code}{t.tag ? ' · ' + t.tag : ''}</span>
                               {guide(t) && <Hint tip={guide(t)} className="line-clamp-3 whitespace-pre-line text-xs text-muted">{guide(t)}</Hint>}
                             </div>

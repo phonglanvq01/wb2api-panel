@@ -11,6 +11,7 @@ import {
 import { useQueryClient } from '@tanstack/react-query'
 import { dateTime, fmtK, timeMs } from '../../lib/format'
 import { t } from '../../lib/i18n'
+import { localized } from '../../lib/i18n-server'
 import {
   blockedFromConfig, EMPTY_MODEL_FILTER, filterModels, hiddenFromConfig, hiddenModelSet, modelAvailability, modelBlockState, probeFor,
   type Capability, type EffortFilter, type ModelAvailability, type ModelBlockState, type ModelFilter, type ModelSort, type PromoFilter, type RealmFilter,
@@ -64,21 +65,24 @@ function OutputCell({ m, pr }: { m: Model; pr?: Probe }) {
 
 /** 积分倍率：上游 credits 是牌价，promo_* 是当前生效折扣（WorkBuddy 客户端显示的是生效价） */
 function RateCell({ m }: { m: Model }) {
-  const note = m.promo_note ? <InfoTip label="优惠说明">{m.promo_note}</InfoTip> : null
+  // 上游给了英文原文就用它（英文界面），没有就让词典翻中文原文
+  const label = localized(m.promo_label_en, m.promo_label)
+  const noteText = localized(m.promo_note_en, m.promo_note)
+  const note = noteText ? <InfoTip label="优惠说明">{noteText}</InfoTip> : null
   if (m.promo_factor != null && m.promo_credits) {
     return (
       <span className="flex flex-wrap items-center gap-1">
         <b>{m.promo_credits}</b>
-        {m.promo_label && <Chip size="sm" variant="soft" color="success">{m.promo_label}</Chip>}
+        {label && <Chip size="sm" variant="soft" color="success">{label}</Chip>}
         {m.credits && <s className="text-xs text-muted">{m.credits}</s>}
         {note}
       </span>
     )
   }
-  if (m.promo_label) {
+  if (label) {
     return (
       <span className="flex flex-wrap items-center gap-1">
-        {m.credits || '—'}<Chip size="sm" variant="soft" color="warning">{m.promo_label}</Chip>{note}
+        {m.credits || '—'}<Chip size="sm" variant="soft" color="warning">{label}</Chip>{note}
       </span>
     )
   }
@@ -108,6 +112,8 @@ function Efforts({ m }: { m: Model }) {
 }
 
 function ModelName({ m, block, showTarget }: { m: Model; block: ModelBlockState; showTarget: boolean }) {
+  // 描述优先用上游英文原文（descriptionEn），没有就词典翻中文原文
+  const desc = localized(m.description_en, m.description)
   const caps: [string, 'success' | 'warning' | 'accent' | 'danger'][] = []
   if (block.hidden) caps.push(['对外隐藏', 'danger'])
   if (block.channelBlocked) caps.push(['渠道禁用', 'danger'])
@@ -122,7 +128,7 @@ function ModelName({ m, block, showTarget }: { m: Model; block: ModelBlockState;
       {showTarget && <span className="text-xs text-muted">{targetName(parseModelTarget(m.id).target)}</span>}
       <span className="flex items-center gap-1">
         <span className="break-all font-medium">{m.id}</span>
-        {m.description && <InfoTip label="模型说明">{m.description}</InfoTip>}
+        {desc && <InfoTip label="模型说明">{desc}</InfoTip>}
       </span>
       {(m.name || m.vendor) && <span className="text-xs text-muted">{[m.name, m.vendor].filter(Boolean).join(' · ')}</span>}
       {caps.length > 0 && (

@@ -547,6 +547,7 @@ func panelModelEntry(realm string, mi upstream.ModelInfo, remoteEfforts []string
 		"supports_images":      mi.SupportsImages,
 		"credits":              mi.Credits,
 		"description":          mi.Description,
+		"description_en":       mi.DescriptionEn,
 		"tags":                 mi.Tags,
 		"vendor":               mi.Vendor,
 		"is_default":           mi.IsDefault,
@@ -566,6 +567,13 @@ func panelModelEntry(realm string, mi upstream.ModelInfo, remoteEfforts []string
 	}
 	if mi.PromoNote != "" {
 		entry["promo_note"] = mi.PromoNote
+	}
+	// 英文原文（上游有才透出）：英文界面优先显示，没有就回落中文 + 词典。
+	if mi.PromoLabelEn != "" {
+		entry["promo_label_en"] = mi.PromoLabelEn
+	}
+	if mi.PromoNoteEn != "" {
+		entry["promo_note_en"] = mi.PromoNoteEn
 	}
 	if mi.MaxAllowedSize > 0 {
 		entry["max_allowed_size"] = mi.MaxAllowedSize

@@ -529,18 +529,21 @@ func TestApplyModelPromotions(t *testing.T) {
 			p.Priority = 50
 			p.ModelIDs = []string{"m1"}
 			p.Badge = &struct {
-				Label string `json:"label"`
-			}{"低优先"}
+				Label   string `json:"label"`
+				LabelEn string `json:"labelEn"`
+			}{Label: "低优先"}
 		}),
 		mk(func(p *v3ModelPromotion) {
 			p.Priority = 100
 			p.ModelIDs = []string{"m1"}
 			p.Badge = &struct {
-				Label string `json:"label"`
-			}{"夜间五折"}
+				Label   string `json:"label"`
+				LabelEn string `json:"labelEn"`
+			}{Label: "夜间五折", LabelEn: "50% off at night"}
 			p.Hover = &struct {
 				TextZh string `json:"textZh"`
-			}{"23:00–07:50 五折"}
+				TextEn string `json:"textEn"`
+			}{TextZh: "23:00–07:50 五折", TextEn: "50% off 23:00–07:50"}
 			p.Discount = &struct {
 				DiscountedCredits string  `json:"discountedCredits"`
 				Factor            float64 `json:"factor"`
@@ -553,14 +556,16 @@ func TestApplyModelPromotions(t *testing.T) {
 		mk(func(p *v3ModelPromotion) {
 			p.ModelIDs = []string{"not-in-catalog"}
 			p.Badge = &struct {
-				Label string `json:"label"`
-			}{"x"}
+				Label   string `json:"label"`
+				LabelEn string `json:"labelEn"`
+			}{Label: "x"}
 		}),
 		mk(func(p *v3ModelPromotion) {
 			p.ModelIDs = []string{"m3"}
 			p.Badge = &struct {
-				Label string `json:"label"`
-			}{"全天"}
+				Label   string `json:"label"`
+				LabelEn string `json:"labelEn"`
+			}{Label: "全天"}
 		}),
 		mk(func(p *v3ModelPromotion) {
 			p.ModelIDs = []string{"m3"}
@@ -841,5 +846,53 @@ func TestTruncate(t *testing.T) {
 	}
 	if got := truncate("abcdef", 3); got != "abc" {
 		t.Errorf("超长 = %q", got)
+	}
+}
+
+// TestModelPromotionEnglish 上游下发 badge.labelEn / hover.textEn 时一并解析，
+// 空则留空（界面回落中文 + 词典）。描述同理走 descriptionEn。
+func TestModelPromotionEnglish(t *testing.T) {
+	out := map[string]ModelInfo{"m": {ID: "m"}}
+	promos := []v3ModelPromotion{{
+		Enabled:  true,
+		Priority: 10,
+		ModelIDs: []string{"m"},
+		Badge: &struct {
+			Label   string `json:"label"`
+			LabelEn string `json:"labelEn"`
+		}{Label: "限时免费", LabelEn: "Free for a limited time"},
+		Hover: &struct {
+			TextZh string `json:"textZh"`
+			TextEn string `json:"textEn"`
+		}{TextZh: "12月1日–12月31日，限时免费使用。", TextEn: "Dec 1–Dec 31, free for a limited time."},
+		Discount: &struct {
+			DiscountedCredits string  `json:"discountedCredits"`
+			Factor            float64 `json:"factor"`
+		}{"0x", 0},
+	}}
+	applyModelPromotions(out, promos)
+	mi := out["m"]
+	if mi.PromoLabel != "限时免费" || mi.PromoLabelEn != "Free for a limited time" {
+		t.Errorf("label = %q / %q", mi.PromoLabel, mi.PromoLabelEn)
+	}
+	if mi.PromoNote != "12月1日–12月31日，限时免费使用。" || mi.PromoNoteEn == "" {
+		t.Errorf("note = %q / %q", mi.PromoNote, mi.PromoNoteEn)
+	}
+	if mi.PromoFactor == nil || *mi.PromoFactor != 0 {
+		t.Errorf("factor = %v", mi.PromoFactor)
+	}
+
+	// 没有英文时留空，不复制中文
+	out2 := map[string]ModelInfo{"m": {ID: "m"}}
+	applyModelPromotions(out2, []v3ModelPromotion{{
+		Enabled:  true,
+		ModelIDs: []string{"m"},
+		Badge: &struct {
+			Label   string `json:"label"`
+			LabelEn string `json:"labelEn"`
+		}{Label: "夜间折扣"},
+	}})
+	if out2["m"].PromoLabelEn != "" {
+		t.Errorf("missing labelEn should stay empty: %q", out2["m"].PromoLabelEn)
 	}
 }

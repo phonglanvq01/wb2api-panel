@@ -3,7 +3,7 @@
 // 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 import { afterEach, describe, expect, it } from 'vitest'
-import { translateDeep, translateServerText } from './i18n-server'
+import { localized, translateDeep, translateServerText } from './i18n-server'
 
 const originalWindow = (globalThis as { window?: unknown }).window
 
@@ -66,5 +66,31 @@ describe('backend message translation', () => {
       error: 'Failed',
       items: ['Model'],
     })
+  })
+})
+
+describe('localized helper and upstream content', () => {
+  it('prefers upstream English content in English mode, falls back to dictionary', () => {
+    useEnglish()
+    expect(localized('Latest flagship model', '最新旗舰模型')).toBe('Latest flagship model')
+    expect(localized('', '限时免费')).toBe('Free for a limited time')
+    expect(localized(undefined, '夜间折扣')).toBe('Night discount')
+  })
+
+  it('returns Chinese as-is in Chinese mode', () => {
+    delete (globalThis as { window?: unknown }).window
+    expect(localized('Latest flagship model', '最新旗舰模型')).toBe('最新旗舰模型')
+    expect(localized('only en', '')).toBe('')
+  })
+
+  it('translates promo date ranges and descriptions', () => {
+    useEnglish()
+    expect(translateServerText('12月1日–12月31日，限时免费使用。')).toBe('12/1–12/31, Free for a limited time.')
+    expect(translateServerText('最新旗舰模型，Agent与多模专长')).toBe(
+      'Latest flagship model, strong at agent workflows and multimodal tasks',
+    )
+    expect(translateServerText('DeepSeek 旗舰模型，支持 1M 上下文窗口，原生多模态')).toBe(
+      'DeepSeek flagship model with a 1M context window and native multimodality',
+    )
   })
 })

@@ -519,13 +519,19 @@ func applyModelInfoFields(entry map[string]any, mi upstream.ModelInfo) map[strin
 	if mi.Name != "" {
 		entry["name"] = mi.Name
 	}
-	if mi.Description != "" {
+	if mi.Description != "" || mi.DescriptionEn != "" {
 		// 积分倍率前缀：从 "x0.05 credits" / "x0.29" 等格式提取纯数字，
 		// 统一为 "[x0.05 credit]" 前缀拼入 description，方便下游面板直接展示。
+		prefix := ""
 		if mi.Credits != "" {
-			entry["description"] = fmtCreditsPrefix(mi.Credits) + " " + mi.Description
-		} else {
-			entry["description"] = mi.Description // descriptionZh 中文描述
+			prefix = fmtCreditsPrefix(mi.Credits) + " "
+		}
+		if mi.Description != "" {
+			entry["description"] = prefix + mi.Description // descriptionZh 中文描述
+		}
+		// 上游给了英文描述就一并透出（description_en），英文界面优先用它。
+		if mi.DescriptionEn != "" {
+			entry["description_en"] = prefix + mi.DescriptionEn
 		}
 	}
 	if mi.Credits != "" {

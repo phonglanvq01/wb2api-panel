@@ -1918,7 +1918,8 @@ type ModelInfo struct {
 	DefaultEffort string   // reasoning.defaultEffort（新模型键）或 reasoning.effort（老模型键）；空=未返回
 
 	// 模型目录全字段（models-full-fields）：
-	Description        string   // descriptionZh 中文描述
+	Description        string   // descriptionZh 中文描述（上游默认下发）
+	DescriptionEn      string   // descriptionEn 英文描述（上游有就优先展示）
 	Credits            string   // credits 积分倍率原文（如 "x0.05"），仅展示不参与选号
 	Tags               []string // tags 模型标签（含 badge:限时免费 等）
 	Vendor             string   // vendor 厂商标识
@@ -1940,12 +1941,15 @@ type ModelInfo struct {
 	PromoCredits string   // 折扣后倍率原文（如 "0x" / "0.50x"），仅展示
 	PromoLabel   string   // 徽章文案（限时免费 / 夜间折扣 / 错峰使用）
 	PromoNote    string   // hover 说明原文（含时段/日期描述）
+	// 上面三项的英文原文：上游给了就用，没给留空由调用方回落中文。
+	PromoLabelEn string
+	PromoNoteEn  string
 }
 
 // dynModelEntry 上游模型目录（CN /console 与 global /v2 同构）的单条模型解析形态，
-// FetchModels 与 global_models.go 的探测共用。iconUrl/descriptionEn/生成参数等
-// 按「不透出」原则不解析。modelInfo() 是 dynEntry→ModelInfo 映射的单一事实来源，
-// 杜绝两域映射漂移。
+// FetchModels 与 global_models.go 的探测共用。iconUrl / 生成参数等按「不透出」
+// 原则不解析；descriptionEn 用于英文界面优先展示。modelInfo() 是
+// dynEntry→ModelInfo 映射的单一事实来源，杜绝两域映射漂移。
 type dynModelEntry struct {
 	ID   string `json:"id"`
 	Name string `json:"name"`
@@ -1954,6 +1958,7 @@ type dynModelEntry struct {
 	ModelID         string   `json:"modelId"`
 	Model           string   `json:"model"`
 	Description     string   `json:"descriptionZh"`
+	DescriptionEn   string   `json:"descriptionEn"`
 	Credits         string   `json:"credits"`
 	Tags            []string `json:"tags"`
 	Vendor          string   `json:"vendor"`
@@ -1991,6 +1996,7 @@ func (m dynModelEntry) modelInfo() ModelInfo {
 		DefaultEffort:      def,
 		SupportsImages:     m.SupportsImages,
 		Description:        m.Description,
+		DescriptionEn:      m.DescriptionEn,
 		Credits:            m.Credits,
 		Tags:               m.Tags,
 		Vendor:             m.Vendor,
@@ -2271,7 +2277,8 @@ type v3ModelPromotion struct {
 	Priority int      `json:"priority"`
 	ModelIDs []string `json:"modelIds"`
 	Badge    *struct {
-		Label string `json:"label"`
+		Label   string `json:"label"`
+		LabelEn string `json:"labelEn"`
 	} `json:"badge"`
 	Discount *struct {
 		DiscountedCredits string  `json:"discountedCredits"`
@@ -2279,6 +2286,7 @@ type v3ModelPromotion struct {
 	} `json:"discount"`
 	Hover *struct {
 		TextZh string `json:"textZh"`
+		TextEn string `json:"textEn"`
 	} `json:"hover"`
 	Schedule *struct {
 		Daily []struct {
@@ -2386,9 +2394,11 @@ func applyModelPromotions(out map[string]ModelInfo, promos []v3ModelPromotion) {
 		mi := out[id]
 		if c.p.Badge != nil {
 			mi.PromoLabel = c.p.Badge.Label
+			mi.PromoLabelEn = c.p.Badge.LabelEn
 		}
 		if c.p.Hover != nil {
 			mi.PromoNote = c.p.Hover.TextZh
+			mi.PromoNoteEn = c.p.Hover.TextEn
 		}
 		if c.p.Discount != nil {
 			f := c.p.Discount.Factor

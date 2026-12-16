@@ -313,6 +313,8 @@ export interface Model {
   only_reasoning?: boolean
   credits?: string | number
   description?: string
+  /** 上游给的英文描述（descriptionEn）；英文界面优先用它 */
+  description_en?: string
   vendor?: string
   tags?: string[] | null
   is_default?: boolean
@@ -322,6 +324,9 @@ export interface Model {
   promo_credits?: string | number
   promo_label?: string
   promo_note?: string
+  /** 上游给的英文徽章/说明（labelEn / textEn）；英文界面优先用它们 */
+  promo_label_en?: string
+  promo_note_en?: string
   context_length?: number
   max_output_tokens?: number
 }

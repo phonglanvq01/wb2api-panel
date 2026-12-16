@@ -469,9 +469,29 @@ export const SERVER_EN: Record<string, string> = {
   "每个代理最多几个号不能是负数（0 = 不限）": "Max accounts per proxy cannot be negative (0 = unlimited)",
   "开着「只许走号的代理」，登录新号要先选一个代理池": "\"Accounts must use their proxy\" is on; choose a proxy pool before logging in a new account",
   "认不出写法（支持 协议://用户名:密码@主机:端口、主机:端口、主机:端口:用户名:密码、用户名:密码@主机:端口、用户名:密码:主机:端口）": "Unrecognized format (supported: scheme://user:pass@host:port, host:port, host:port:user:pass, user:pass@host:port, user:pass:host:port)",
+  "限时免费": "Free for a limited time",
+  "夜间折扣": "Night discount",
+  "错峰使用": "Off-peak usage",
+  "旗舰": "Flagship",
+  "旗舰版": "Flagship",
+  "高级版": "Advanced",
+  "专业版": "Pro",
+  "青春版": "Youth",
+  "体验版": "Trial",
+  "最新旗舰模型，Agent与多模专长": "Latest flagship model, strong at agent workflows and multimodal tasks",
+  "最新旗舰模型，Agent 与多模专长": "Latest flagship model, strong at agent workflows and multimodal tasks",
+  "DeepSeek 旗舰模型，支持 1M 上下文窗口，原生多模态": "DeepSeek flagship model with a 1M context window and native multimodality",
+  "支持 1M 上下文窗口": "1M context window",
+  "原生多模态": "Native multimodality",
+  "限时免费使用。": "Free for a limited time.",
+  "限时免费使用": "Free for a limited time",
 }
 
 export const SERVER_TEMPLATES: [string, string][] = [
+  ["%d月%d日–%d月%d日", "{0}/{1}–{2}/{3}"],
+  ["%d月%d日-%d月%d日", "{0}/{1}–{2}/{3}"],
+  ["%d月%d日–%d月%d日，%s", "{0}/{1}–{2}/{3}, {4}"],
+  ["%d月%d日-%d月%d日，%s", "{0}/{1}–{2}/{3}, {4}"],
   ["Trae 签到领取业务拒绝 (code=9074): %s（请重新网页授权登录，或在账号设置填写客户端 storage.json 的 did）", "Trae check-in claim rejected (code=9074): {0} (re-authorize via web login, or enter the client storage.json did in account settings)"],
   ["models.blocked[%d]: %q 必须带渠道前缀（如 global:gpt-* 或 traework:cn:glm-5.4）", "models.blocked[{0}]: {1} must have a channel prefix (e.g. global:gpt-* or traework:cn:glm-5.4)"],
   ["pool.cross_realm 只能是 \"off\"、\"merge\"、\"cn_first\" 或老写法 true、false，不认 %s", "pool.cross_realm must be \"off\", \"merge\", \"cn_first\", or legacy true/false, got {0}"],
@@ -851,6 +871,19 @@ export function translateServerText(s: string, depth = 0): string {
     if (m) return fill(item.en, m, depth)
   }
   return s
+}
+
+/**
+ * 上游内容（模型描述、优惠徽章/说明、任务文案等）取哪种语言：
+ * 英文界面优先用上游给的英文原文（en），没有就把中文原文过一遍词典；
+ * 中文界面原样返回中文。两者都空返回空串。
+ */
+export function localized(en: string | undefined | null, zh: string | undefined | null): string {
+  const zhText = zh ?? ''
+  if (currentLang() !== 'en') return zhText
+  const enText = (en ?? '').trim()
+  if (enText) return enText
+  return translateServerText(zhText)
 }
 
 /** Recursively translate strings in a parsed JSON response. */

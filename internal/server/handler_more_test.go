@@ -790,3 +790,25 @@ func TestPromptModeBranches(t *testing.T) {
 		}
 	})
 }
+
+// applyModelInfoFields 有上游英文描述时透出 description_en，中文描述保持原样。
+func TestApplyModelInfoFieldsEnglishDescription(t *testing.T) {
+	got := applyModelInfoFields(map[string]any{}, upstream.ModelInfo{
+		Description: "最新旗舰模型，Agent与多模专长", DescriptionEn: "Latest flagship model",
+		Credits: "x1",
+	})
+	if got["description"] != "[x1 credit] 最新旗舰模型，Agent与多模专长" {
+		t.Errorf("description = %v", got["description"])
+	}
+	if got["description_en"] != "[x1 credit] Latest flagship model" {
+		t.Errorf("description_en = %v", got["description_en"])
+	}
+	// 只有英文时也要写 description_en，且不编造中文 description
+	onlyEn := applyModelInfoFields(map[string]any{}, upstream.ModelInfo{DescriptionEn: "English only"})
+	if onlyEn["description_en"] != "English only" {
+		t.Errorf("description_en = %v", onlyEn["description_en"])
+	}
+	if _, ok := onlyEn["description"]; ok {
+		t.Errorf("should not invent description: %v", onlyEn["description"])
+	}
+}
