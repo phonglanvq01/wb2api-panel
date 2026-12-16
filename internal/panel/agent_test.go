@@ -14,7 +14,6 @@ import (
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
-	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
 	"github.com/yreidev/workbuddy2api-panel/internal/proxies"
 	"github.com/yreidev/workbuddy2api-panel/internal/scheduler"
@@ -87,15 +86,6 @@ func TestAgentAuthAndStatus(t *testing.T) {
 		if v, ok := body["proxies"]; !ok || v != nil {
 			t.Fatalf("proxies should be nil without registry: %v", body["proxies"])
 		}
-	}
-
-	// agent_api_key_hash 也能鉴权。
-	p2, _ := newPanelFor(t, Config{AgentAPIKeyHash: httpauth.HashKey("agent-secret")})
-	if rec := agentCall(t, p2, http.MethodGet, "/agent/status", "", "x-api-key", "wrong"); rec.Code != http.StatusForbidden {
-		t.Fatalf("wrong key: HTTP %d", rec.Code)
-	}
-	if rec := agentCall(t, p2, http.MethodGet, "/agent/status", "", "x-api-key", "agent-secret"); rec.Code != http.StatusOK {
-		t.Fatalf("hash key: HTTP %d %s", rec.Code, rec.Body)
 	}
 
 	// 没配 agent 密钥时 /agent/* 停用。

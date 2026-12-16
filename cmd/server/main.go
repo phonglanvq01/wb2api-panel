@@ -125,7 +125,7 @@ func loadOrInitConfig(path string) (*Config, error) {
 			// 首次运行：目录下没有配置 → 自动落一份推荐配置（含随机 api_key）再加载。
 			// 双击 exe / 裸跑 docker 即开，无需先手工复制样例。
 			if key, werr := WriteDefault(path); werr == nil {
-				log.Printf("config %s 不存在，已生成推荐配置（api_key=%s，记录在该文件里，可自行修改）", path, key)
+				log.Printf("config %s 不存在，已生成推荐配置（api_key=%s，只显示这一次；配置文件里保存的是 SHA-256 哈希）", path, key)
 				cfg, err = Load(path)
 			}
 			if err != nil {
@@ -334,10 +334,8 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	// 面板环形缓冲，供 /panel/api/logs 读取；控制台输出行为完全不变。
 	// live 承载可热改字段（api_key/soft_rate/脱敏开关），面板保存配置时在线替换。
 	live := livecfg.New(livecfg.Snapshot{
-		APIKey:               cfg.APIKey,
-		APIKeyHash:           cfg.APIKeyHash,
+		APIKeyHash:           cfg.adminKeyHash(),
 		AgentAPIKey:          cfg.AgentAPIKey,
-		AgentAPIKeyHash:      cfg.AgentAPIKeyHash,
 		SoftCooldown:         cfg.SoftRateDur,
 		SanitizeFingerprints: cfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     cfg.Logging.RequestClientInfo,
@@ -449,27 +447,25 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	var cfgMu sync.RWMutex
 
 	pn := panel.New(panel.Config{
-		Providers:       providerManager,
-		Pool:            p,
-		Usage:           rec,
-		Keys:            keys,
-		RequestLog:      requestLog,
-		TaskLog:         taskLog,
-		SystemLog:       systemLog,
-		CreditLog:       creditLog,
-		Upstream:        up,
-		Scheduler:       sch,
-		AuthDir:         cfg.AuthDir,
-		APIKey:          cfg.APIKey,
-		APIKeyHash:      cfg.APIKeyHash,
-		AgentAPIKey:     cfg.AgentAPIKey,
-		AgentAPIKeyHash: cfg.AgentAPIKeyHash,
-		RedisMode:       redisMode,
-		StickyCount:     sessCount,
-		Version:         appVersion,
-		Changelog:       wb2api.Changelog,
-		Updater:         upd,
-		Live:            live,
+		Providers:   providerManager,
+		Pool:        p,
+		Usage:       rec,
+		Keys:        keys,
+		RequestLog:  requestLog,
+		TaskLog:     taskLog,
+		SystemLog:   systemLog,
+		CreditLog:   creditLog,
+		Upstream:    up,
+		Scheduler:   sch,
+		AuthDir:     cfg.AuthDir,
+		APIKeyHash:  cfg.adminKeyHash(),
+		AgentAPIKey: cfg.AgentAPIKey,
+		RedisMode:   redisMode,
+		StickyCount: sessCount,
+		Version:     appVersion,
+		Changelog:   wb2api.Changelog,
+		Updater:     upd,
+		Live:        live,
 		// 模型上限探测数据（scripts/probe_max_tokens.py --panel-out 写入）：
 		// 与 state 文件同目录，缺省 data/output_probes.json。
 		ProbeFile:  stateSibling(cfg.StateFile, "output_probes.json"),
@@ -501,8 +497,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		Providers:    providerManager,
 		Pool:         p,
 		Upstream:     up,
-		APIKey:       cfg.APIKey,
-		APIKeyHash:   cfg.APIKeyHash,
+		APIKeyHash:   cfg.adminKeyHash(),
 		Keys:         keys,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
@@ -635,7 +630,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	stable := time.AfterFunc(selfupdate.StableAfter, upd.MarkStable)
 	defer stable.Stop()
 
-	log.Printf("workbuddy2api listening on %s (api_key=%v)，管理面板 http://127.0.0.1%s/panel/", cfg.Listen, cfg.APIKey != "" || cfg.APIKeyHash != "", panelListenPath(cfg.Listen))
+	log.Printf("workbuddy2api listening on %s (api_key=%v)，管理面板 http://127.0.0.1%s/panel/", cfg.Listen, cfg.APIKey != "", panelListenPath(cfg.Listen))
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		// 监听出错也走一遍停机，等最后一次落盘和在途请求做完再返回：直接返回的话，
 		// 停机协程会在进程退出、后面的 defer 收尾时还在写数据目录
@@ -870,7 +865,13 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 		return nil, err
 	}
 
-	// 3) 落盘（原子替换）。
+	// 3) 落盘（原子替换）：管理员密钥始终以哈希形式写盘，旧 api_key_hash 字段迁入后删除。
+	if newCfg.APIKey == "" {
+		delete(merged, "api_key")
+	} else {
+		merged["api_key"] = newCfg.APIKey
+	}
+	delete(merged, "api_key_hash")
 	out, err := json.MarshalIndent(merged, "", "  ")
 	if err != nil {
 		return nil, fmt.Errorf("marshal config: %w", err)
@@ -881,10 +882,8 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 
 	// 4) 热应用：能立即生效的字段全部应用，并列出仍需重启的字段。
 	live.Store(livecfg.Snapshot{
-		APIKey:               runtimeCfg.APIKey,
-		APIKeyHash:           runtimeCfg.APIKeyHash,
+		APIKeyHash:           runtimeCfg.adminKeyHash(),
 		AgentAPIKey:          runtimeCfg.AgentAPIKey,
-		AgentAPIKeyHash:      runtimeCfg.AgentAPIKeyHash,
 		SoftCooldown:         runtimeCfg.SoftRateDur,
 		SanitizeFingerprints: runtimeCfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     runtimeCfg.Logging.RequestClientInfo,

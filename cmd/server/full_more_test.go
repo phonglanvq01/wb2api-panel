@@ -26,6 +26,7 @@ import (
 
 	"github.com/alicebob/miniredis/v2"
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
+	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
 	"github.com/yreidev/workbuddy2api-panel/internal/scheduler"
@@ -293,7 +294,7 @@ func TestSaveConfigEBUSYFallbackWriteError(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"api_key":"old-key"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	live := livecfg.New(livecfg.Snapshot{APIKey: "old-key"})
+	live := livecfg.New(livecfg.Snapshot{APIKeyHash: httpauth.HashKey("old-key")})
 	p := pool.New("")
 	up := &upstream.Client{}
 	sch := scheduler.New(scheduler.Config{Pool: p, Upstream: up})
@@ -315,7 +316,7 @@ func TestSaveConfigEBUSYFallbackWriteError(t *testing.T) {
 	if _, statErr := os.Stat(path + ".tmp"); statErr != nil {
 		t.Fatalf("写失败时应保留 tmp: %v", statErr)
 	}
-	if got := live.Load().APIKey; got != "old-key" {
+	if got := live.Load().APIKeyHash; got != httpauth.HashKey("old-key") {
 		t.Fatalf("失败不应热生效: %q", got)
 	}
 }
@@ -327,7 +328,7 @@ func TestSaveConfigEBUSYFallbackCloseError(t *testing.T) {
 	if err := os.WriteFile(path, []byte(`{"api_key":"old-key"}`), 0o600); err != nil {
 		t.Fatal(err)
 	}
-	live := livecfg.New(livecfg.Snapshot{APIKey: "old-key"})
+	live := livecfg.New(livecfg.Snapshot{APIKeyHash: httpauth.HashKey("old-key")})
 	p := pool.New("")
 	up := &upstream.Client{}
 	sch := scheduler.New(scheduler.Config{Pool: p, Upstream: up})
@@ -346,7 +347,7 @@ func TestSaveConfigEBUSYFallbackCloseError(t *testing.T) {
 	if _, statErr := os.Stat(path + ".tmp"); !os.IsNotExist(statErr) {
 		t.Fatalf("关闭失败也应清掉 tmp: %v", statErr)
 	}
-	if got := live.Load().APIKey; got != "old-key" {
+	if got := live.Load().APIKeyHash; got != httpauth.HashKey("old-key") {
 		t.Fatalf("失败不应热生效: %q", got)
 	}
 }

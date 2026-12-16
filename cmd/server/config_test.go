@@ -14,6 +14,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 )
 
@@ -175,7 +176,7 @@ func TestLoadFile(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != ":9999" || c.APIKey != "k" {
+	if c.Listen != ":9999" || c.APIKey != "sha256:"+httpauth.HashKey("k") {
 		t.Errorf("c=%+v", c)
 	}
 }
@@ -187,7 +188,7 @@ func TestEnvOverride(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if c.Listen != ":7777" || c.APIKey != "envkey" {
+	if c.Listen != ":7777" || c.APIKey != "sha256:"+httpauth.HashKey("envkey") {
 		t.Errorf("c=%+v", c)
 	}
 }
@@ -692,8 +693,8 @@ func TestWriteDefault(t *testing.T) {
 	if err != nil {
 		t.Fatalf("load generated config: %v", err)
 	}
-	if c.APIKey != key {
-		t.Errorf("api_key=%q want %q", c.APIKey, key)
+	if c.APIKey != "sha256:"+httpauth.HashKey(key) {
+		t.Errorf("api_key=%q want hash of %q", c.APIKey, key)
 	}
 	if c.Listen != ":7863" || c.AuthDir != "./auths" || c.StateFile != "./data/state.json" {
 		t.Errorf("generated defaults off: %+v", c)
@@ -1160,40 +1161,91 @@ func TestCrossRealmModes(t *testing.T) {
 	}
 }
 
-func TestAPIKeyHashNormalizeAndValidate(t *testing.T) {
+func TestAPIKeyAlwaysHashed(t *testing.T) {
 	h := strings.Repeat("a", 64)
-	c, err := ParseConfig([]byte(`{"api_key":"","api_key_hash":"SHA256:` + strings.ToUpper(h) + `"}`))
+	c, err := ParseConfig([]byte(`{"api_key":"plain-key"}`))
+	if err != nil {
+		t.Fatalf("ParseConfig plain: %v", err)
+	}
+	if want := "sha256:" + httpauth.HashKey("plain-key"); c.APIKey != want || c.APIKeyHash != "" {
+		t.Fatalf("APIKey=%q APIKeyHash=%q, want %q / empty", c.APIKey, c.APIKeyHash, want)
+	}
+	c, err = ParseConfig([]byte(`{"api_key":"SHA256:` + strings.ToUpper(h) + `"}`))
 	if err != nil {
 		t.Fatalf("ParseConfig hash: %v", err)
 	}
-	if c.APIKeyHash != h {
-		t.Fatalf("APIKeyHash = %q, want %q", c.APIKeyHash, h)
+	if c.APIKey != "sha256:"+h || c.APIKeyHash != "" {
+		t.Fatalf("APIKey=%q APIKeyHash=%q, want canonical hash", c.APIKey, c.APIKeyHash)
+	}
+	// 旧配置的 api_key_hash 迁入 api_key 并清空。
+	c, err = ParseConfig([]byte(`{"api_key":"","api_key_hash":"SHA256:` + strings.ToUpper(h) + `"}`))
+	if err != nil {
+		t.Fatalf("ParseConfig legacy hash: %v", err)
+	}
+	if c.APIKey != "sha256:"+h || c.APIKeyHash != "" {
+		t.Fatalf("legacy migration: APIKey=%q APIKeyHash=%q", c.APIKey, c.APIKeyHash)
 	}
 	if _, err := ParseConfig([]byte(`{"api_key_hash":"bogus"}`)); err == nil {
 		t.Fatal("invalid api_key_hash should fail")
 	}
 }
 
-func TestAgentAPIKeyNormalizeAndValidate(t *testing.T) {
-	h := strings.Repeat("b", 64)
-	c, err := ParseConfig([]byte(`{"agent_api_key":"ak","agent_api_key_hash":"SHA256:` + strings.ToUpper(h) + `"}`))
+func TestAgentAPIKeyPlaintext(t *testing.T) {
+	c, err := ParseConfig([]byte(`{"agent_api_key":"ak-plain"}`))
 	if err != nil {
-		t.Fatalf("ParseConfig agent hash: %v", err)
+		t.Fatalf("ParseConfig agent: %v", err)
 	}
-	if c.AgentAPIKey != "ak" || c.AgentAPIKeyHash != h {
-		t.Fatalf("AgentAPIKey=%q AgentAPIKeyHash=%q, want ak / %q", c.AgentAPIKey, c.AgentAPIKeyHash, h)
+	if c.AgentAPIKey != "ak-plain" {
+		t.Fatalf("AgentAPIKey=%q, want plaintext", c.AgentAPIKey)
 	}
-	if _, err := ParseConfig([]byte(`{"agent_api_key_hash":"bogus"}`)); err == nil {
-		t.Fatal("invalid agent_api_key_hash should fail")
-	}
-	t.Setenv("WB2A_AGENT_API_KEY", "env-key")
-	t.Setenv("WB2A_AGENT_API_KEY_HASH", "sha256:"+h)
+	t.Setenv("WB2A_AGENT_API_KEY", "env-agent")
 	c = Default()
 	applyEnv(c)
 	if err := c.normalize(); err != nil {
 		t.Fatalf("normalize env: %v", err)
 	}
-	if c.AgentAPIKey != "env-key" || c.AgentAPIKeyHash != h {
-		t.Fatalf("env overrides: %q / %q", c.AgentAPIKey, c.AgentAPIKeyHash)
+	if c.AgentAPIKey != "env-agent" {
+		t.Fatalf("env agent key = %q", c.AgentAPIKey)
+	}
+}
+
+// Load 时配置文件里的明文 api_key（或旧 api_key_hash）自动哈希写回，磁盘上不留明文。
+func TestLoadAutoHashesAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "config.json")
+	if err := os.WriteFile(fp, []byte(`{"listen":":9999","api_key":"plain-key"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := "sha256:" + httpauth.HashKey("plain-key")
+	if c.APIKey != want {
+		t.Fatalf("APIKey=%q want %q", c.APIKey, want)
+	}
+	disk, err := os.ReadFile(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(disk), "plain-key") || !strings.Contains(string(disk), want) {
+		t.Fatalf("config file not rewritten with hash: %s", disk)
+	}
+	// 旧 api_key_hash 也迁到 api_key 并删除旧键。
+	fp2 := filepath.Join(dir, "legacy.json")
+	h := strings.Repeat("c", 64)
+	if err := os.WriteFile(fp2, []byte(`{"api_key":"","api_key_hash":"sha256:`+h+`"}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err = Load(fp2)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.APIKey != "sha256:"+h {
+		t.Fatalf("legacy APIKey=%q", c.APIKey)
+	}
+	disk, _ = os.ReadFile(fp2)
+	if strings.Contains(string(disk), "api_key_hash") || !strings.Contains(string(disk), `"sha256:`+h+`"`) {
+		t.Fatalf("legacy file not migrated: %s", disk)
 	}
 }

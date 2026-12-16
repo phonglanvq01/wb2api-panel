@@ -57,12 +57,11 @@ type Config struct {
 	AuthDir    string               // OAuth 登录完成后凭证落盘目录
 	APIKey     string               // 管理员密钥，空 = 不鉴权（与主服务同语义）；与 Live 同时给出时 Live 优先
 	APIKeyHash string               // api_key 的 SHA-256（可选）；与 Live 同时给出时 Live 优先
-	// AgentAPIKey / AgentAPIKeyHash /agent/* 独立鉴权密钥；两者都为空时 /agent/* 停用（403）。
-	AgentAPIKey     string
-	AgentAPIKeyHash string
-	Keys            *apikeys.Store // 客户端密钥（nil = 密钥接口返回 501）
-	RedisMode       string         // "upstash" / "noop"，仅观测透出
-	Version         string         // 网关版本号（语义化版本，不带 v）
+	// AgentAPIKey /agent/* 独立鉴权密钥（明文）；空时 /agent/* 停用（403）。
+	AgentAPIKey string
+	Keys        *apikeys.Store // 客户端密钥（nil = 密钥接口返回 501）
+	RedisMode   string         // "upstash" / "noop"，仅观测透出
+	Version     string         // 网关版本号（语义化版本，不带 v）
 
 	// ProviderLiveness 与 Handler 创建后装配，nil 时新平台测活返回 501。
 	ProviderLiveness func(context.Context, string, string) (providers.LivenessResponse, error)
@@ -352,14 +351,6 @@ func (p *Panel) agentAPIKey() string {
 		return p.cfg.Live.Load().AgentAPIKey
 	}
 	return p.cfg.AgentAPIKey
-}
-
-// agentAPIKeyHash 当前生效的 /agent/* 独立密钥哈希（Live 优先，回落静态字段）。
-func (p *Panel) agentAPIKeyHash() string {
-	if p.cfg.Live != nil {
-		return p.cfg.Live.Load().AgentAPIKeyHash
-	}
-	return p.cfg.AgentAPIKeyHash
 }
 
 // expiringSoonWindow 返回调度器当前生效的快过期路由窗口；测试面板无调度器时返回 0。

@@ -8,10 +8,9 @@
 export const EN: Record<string, string> = {
   "API 密钥哈希（可选）": "API key hash (optional)",
   "Agent API 密钥": "Agent API key",
-  "Agent API 密钥哈希（可选）": "Agent API key hash (optional)",
   "留空 = 停用 /agent 接口": "Empty = disable /agent API",
-  "独立于管理员 api_key，只用于 /agent/* 代理运维接口；留空时 /agent/* 返回 403": "Separate from the admin api_key; used only by the /agent/* management API. Leave empty to disable /agent/* (returns 403).",
-  "用 SHA-256 代替明文 agent_api_key 保存；agent_api_key 与哈希任一匹配即通过": "Store a SHA-256 hash instead of plaintext agent_api_key; either value is accepted.",
+  "保存时自动转成 SHA-256 哈希写盘，登录与调用仍用原明文密钥": "Stored as a SHA-256 hash automatically; log in and call APIs with the original plaintext key",
+  "独立于管理员 api_key，只用于 /agent/* 代理运维接口；明文保存，留空时 /agent/* 返回 403": "Separate from the admin api_key; used only by the /agent/* management API. Stored as plaintext; leave empty to disable /agent/* (returns 403).",
   "sha256:<64 位十六进制>": "sha256:<64 hex chars>",
   "用 SHA-256 代替明文 api_key 保存；设置后把 api_key 留空即可用原密钥登录。api_key 与哈希任一匹配都放行。": "Store a SHA-256 hash instead of plaintext api_key; after setting it, leave api_key empty and log in with the original key. Either api_key or the hash matching is accepted.",
   "修改版": "Modified fork",

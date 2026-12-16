@@ -10,6 +10,7 @@ import (
 	"encoding/base64"
 	"encoding/json"
 	"fmt"
+	"log"
 	"net"
 	"os"
 	"path/filepath"
@@ -28,14 +29,16 @@ import (
 
 // Config 顶层配置。
 type Config struct {
-	Listen     string `json:"listen"`                 // ":7863"
-	APIKey     string `json:"api_key"`                // 空 = 不鉴权
-	APIKeyHash string `json:"api_key_hash,omitempty"` // 可选：api_key 的 SHA-256（sha256:<hex> 或 64 位 hex），与 api_key 任一匹配即通过
-	// AgentAPIKey / AgentAPIKeyHash 只用于 /agent/* 代理运维接口的独立密钥；为空时 /agent/* 一律 403。
-	AgentAPIKey     string `json:"agent_api_key,omitempty"`
-	AgentAPIKeyHash string `json:"agent_api_key_hash,omitempty"`
-	AuthDir         string `json:"auth_dir"`   // ./auths
-	StateFile       string `json:"state_file"` // ./data/state.json
+	Listen string `json:"listen"` // ":7863"
+	// APIKey 管理员密钥。配置里始终保存为 SHA-256 哈希（sha256:<hex>）；写明文时
+	// Load/保存会自动转成哈希写回。空 = 不鉴权。
+	APIKey string `json:"api_key"`
+	// APIKeyHash 仅用于兼容旧配置里的 api_key_hash：normalize 时迁入 APIKey 并清空，不再写回。
+	APIKeyHash string `json:"api_key_hash,omitempty"`
+	// AgentAPIKey /agent/* 代理运维接口的独立密钥（明文保存）；空 = 停用 /agent/*。
+	AgentAPIKey string `json:"agent_api_key,omitempty"`
+	AuthDir     string `json:"auth_dir"`   // ./auths
+	StateFile   string `json:"state_file"` // ./data/state.json
 
 	// DNSServers 出站解析只问这几台 DNS 服务器（IP 或 IP:端口，没写端口用 53），按顺序试；空 = 系统解析器。
 	// 用在没有 /etc/resolv.conf 的环境（Android、精简容器）。WB2A_DNS（逗号分隔）覆盖。需重启。
@@ -460,6 +463,7 @@ func Load(path string) (*Config, error) {
 		if _, err := ParseConfigInto(raw, c); err != nil {
 			return nil, err
 		}
+		persistHashedAPIKey(path, raw, c)
 	}
 	applyEnv(c)
 	if err := c.normalize(); err != nil {
@@ -491,6 +495,57 @@ var (
 	configFileWrite = (*os.File).Write
 	configFileClose = (*os.File).Close
 )
+
+// adminKeyHash 返回管理员密钥的 SHA-256（64 位 hex，不带前缀）；未设置返回空。
+// 兼容未走 normalize 的测试/构造路径：明文会现算哈希。
+func (c *Config) adminKeyHash() string {
+	if c.APIKey == "" {
+		return ""
+	}
+	if h, ok := httpauth.NormalizeHash(c.APIKey); ok {
+		return h
+	}
+	return httpauth.HashKey(c.APIKey)
+}
+
+// persistHashedAPIKey 在 Load 时把配置文件里的明文 api_key（或旧 api_key_hash）自动改成
+// sha256:<hex> 写回，配置文件里不再保留管理员密钥明文。写回失败不阻塞启动。
+func persistHashedAPIKey(path string, raw []byte, c *Config) {
+	var m map[string]json.RawMessage
+	if json.Unmarshal(raw, &m) != nil || m == nil {
+		return
+	}
+	needs := false
+	if _, ok := m["api_key_hash"]; ok {
+		needs = true
+	}
+	if b, ok := m["api_key"]; ok {
+		var cur string
+		if json.Unmarshal(b, &cur) == nil && cur != "" && cur != c.APIKey {
+			needs = true
+		}
+	}
+	if !needs {
+		return
+	}
+	if c.APIKey == "" {
+		delete(m, "api_key")
+	} else {
+		b, err := json.Marshal(c.APIKey)
+		if err != nil {
+			return
+		}
+		m["api_key"] = b
+	}
+	delete(m, "api_key_hash")
+	out, err := json.MarshalIndent(m, "", "  ")
+	if err != nil {
+		return
+	}
+	if err := writeConfigFile(path, out); err != nil {
+		log.Printf("config: 自动哈希 api_key 写回失败: %v", err)
+	}
+}
 
 // WriteDefault 在 path 落一份推荐配置（首次运行自动生成，双击即开免手工复制样例）。
 // 值取自 Default()（含超时/熔断/签到排程等推荐值），api_key 用 crypto/rand 随机生成：
@@ -533,14 +588,8 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_API_KEY"); v != "" {
 		c.APIKey = v
 	}
-	if v := os.Getenv("WB2A_API_KEY_HASH"); v != "" {
-		c.APIKeyHash = v
-	}
 	if v := os.Getenv("WB2A_AGENT_API_KEY"); v != "" {
 		c.AgentAPIKey = v
-	}
-	if v := os.Getenv("WB2A_AGENT_API_KEY_HASH"); v != "" {
-		c.AgentAPIKeyHash = v
 	}
 	if v := os.Getenv("WB2A_AUTH_DIR"); v != "" {
 		c.AuthDir = v
@@ -633,14 +682,17 @@ func (c *Config) normalize() error {
 		if !ok {
 			return fmt.Errorf("api_key_hash: must be 64 hex characters (optionally prefixed with sha256:)")
 		}
-		c.APIKeyHash = h
-	}
-	if c.AgentAPIKeyHash != "" {
-		h, ok := httpauth.NormalizeHash(c.AgentAPIKeyHash)
-		if !ok {
-			return fmt.Errorf("agent_api_key_hash: must be 64 hex characters (optionally prefixed with sha256:)")
+		if c.APIKey == "" {
+			c.APIKey = "sha256:" + h
 		}
-		c.AgentAPIKeyHash = h
+		c.APIKeyHash = ""
+	}
+	if c.APIKey != "" {
+		if h, ok := httpauth.NormalizeHash(c.APIKey); ok {
+			c.APIKey = "sha256:" + h
+		} else {
+			c.APIKey = "sha256:" + httpauth.HashKey(c.APIKey)
+		}
 	}
 	if c.Panel.PackageDetailLimit <= 0 {
 		c.Panel.PackageDetailLimit = 5

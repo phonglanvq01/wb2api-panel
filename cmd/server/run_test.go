@@ -22,6 +22,7 @@ import (
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
+	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/selfupdate"
 	"github.com/yreidev/workbuddy2api-panel/internal/server"
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
@@ -238,7 +239,7 @@ func TestLoadOrInitConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		cfg, err := loadOrInitConfig(path)
-		if err != nil || cfg.APIKey != "k-existing" {
+		if err != nil || cfg.APIKey != "sha256:"+httpauth.HashKey("k-existing") {
 			t.Fatalf("cfg=%+v err=%v", cfg, err)
 		}
 	})

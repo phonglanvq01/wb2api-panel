@@ -23,6 +23,7 @@ import (
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
+	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 	"github.com/yreidev/workbuddy2api-panel/internal/logarchive"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
@@ -224,7 +225,7 @@ func TestSaveConfig(t *testing.T) {
 				t.Fatal(err)
 			}
 		}
-		live := livecfg.New(livecfg.Snapshot{APIKey: "old-key"})
+		live := livecfg.New(livecfg.Snapshot{APIKeyHash: httpauth.HashKey("old-key")})
 		p := pool.New("")
 		p.SetCreditFloor(7)
 		up := &upstream.Client{}
@@ -258,13 +259,13 @@ func TestSaveConfig(t *testing.T) {
 		if _, err := saveConfig([]byte(`{"api_key":"k2"}`), path, live, p, up, sch, logStores{}); err != nil {
 			t.Fatalf("磁盘坏 JSON 不应阻塞保存: %v", err)
 		}
-		if got := live.Load().APIKey; got != "k2" {
-			t.Fatalf("热生效 api_key=%q", got)
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("k2") {
+			t.Fatalf("热生效 api_key hash=%q", got)
 		}
 		raw, _ := os.ReadFile(path)
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil || m["api_key"] != "k2" {
-			t.Fatalf("落盘文件应可解析: %s err=%v", raw, err)
+		if err := json.Unmarshal(raw, &m); err != nil || m["api_key"] != "sha256:"+httpauth.HashKey("k2") {
+			t.Fatalf("落盘文件应保存哈希: %s err=%v", raw, err)
 		}
 	})
 
@@ -341,11 +342,11 @@ func TestSaveConfig(t *testing.T) {
 			t.Fatal(err)
 		}
 		var m map[string]any
-		if err := json.Unmarshal(raw, &m); err != nil || m["api_key"] != "bind-key" || m["user_note"] != "手写字段" {
+		if err := json.Unmarshal(raw, &m); err != nil || m["api_key"] != "sha256:"+httpauth.HashKey("bind-key") || m["user_note"] != "手写字段" {
 			t.Fatalf("原地改写后的文件不对: %s err=%v", raw, err)
 		}
-		if got := live.Load().APIKey; got != "bind-key" {
-			t.Fatalf("热生效 api_key=%q", got)
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("bind-key") {
+			t.Fatalf("热生效 api_key hash=%q", got)
 		}
 		if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 			t.Fatalf("回退成功后不应残留 tmp: %v", err)
@@ -366,7 +367,7 @@ func TestSaveConfig(t *testing.T) {
 		if string(before) != string(after) {
 			t.Fatal("rename 失败不应改原文件")
 		}
-		if got := live.Load().APIKey; got != "old-key" {
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("old-key") {
 			t.Fatalf("rename 失败不应热生效: %q", got)
 		}
 	})
@@ -387,7 +388,7 @@ func TestSaveConfig(t *testing.T) {
 		if _, err := os.Stat(path + ".tmp"); !os.IsNotExist(err) {
 			t.Fatalf("打不开原文件时应清掉 tmp: %v", err)
 		}
-		if got := live.Load().APIKey; got != "old-key" {
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("old-key") {
 			t.Fatalf("回退失败不应热生效: %q", got)
 		}
 	})
@@ -404,7 +405,7 @@ func TestSaveConfig(t *testing.T) {
 		if string(before) != string(after) {
 			t.Fatal("校验失败不应改磁盘文件")
 		}
-		if got := live.Load().APIKey; got != "old-key" {
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("old-key") {
 			t.Fatalf("校验失败不应改 live 快照: %q", got)
 		}
 		if got := p.CreditFloor(); got != 7 {
@@ -460,7 +461,7 @@ func TestSaveConfig(t *testing.T) {
 		}
 
 		snap := live.Load()
-		if snap.APIKey != "new-key" || snap.SoftCooldown != 90*time.Second ||
+		if snap.APIKey != "" || snap.APIKeyHash != httpauth.HashKey("new-key") || snap.SoftCooldown != 90*time.Second ||
 			!snap.SanitizeFingerprints || !snap.RecordClientInfo || snap.CrossRealm != livecfg.CrossRealmMerge ||
 			!snap.UpdateCheck || snap.UpdateChannel != livecfg.UpdateChannelPrerelease {
 			t.Fatalf("live 快照热生效不对: %+v", snap)
@@ -517,7 +518,7 @@ func TestSaveConfig(t *testing.T) {
 		if err := os.WriteFile(path, []byte(`{"api_key":"","cooldown":{"soft_rate":"600s"}}`), 0o600); err != nil {
 			t.Fatal(err)
 		}
-		live := livecfg.New(livecfg.Snapshot{APIKey: "env-secret", SoftCooldown: 45 * time.Second})
+		live := livecfg.New(livecfg.Snapshot{APIKeyHash: httpauth.HashKey("env-secret"), SoftCooldown: 45 * time.Second})
 		p := pool.New("")
 		up := &upstream.Client{}
 		sch := scheduler.New(scheduler.Config{Pool: p, Upstream: up})
@@ -526,7 +527,7 @@ func TestSaveConfig(t *testing.T) {
 			t.Fatalf("partial saveConfig: %v", err)
 		}
 		snap := live.Load()
-		if snap.APIKey != "env-secret" || snap.SoftCooldown != 45*time.Second || snap.UpdateChannel != livecfg.UpdateChannelPrerelease {
+		if snap.APIKey != "" || snap.APIKeyHash != httpauth.HashKey("env-secret") || snap.SoftCooldown != 45*time.Second || snap.UpdateChannel != livecfg.UpdateChannelPrerelease {
 			t.Fatalf("局部保存不应冲掉环境变量覆盖: %+v", snap)
 		}
 		// 磁盘也不应把环境变量密钥写死进去
@@ -542,7 +543,7 @@ func TestSaveConfig(t *testing.T) {
 		if _, err := saveConfig([]byte(`{"api_key":"panel-override"}`), path, live, p, up, sch, logStores{}); err != nil {
 			t.Fatalf("explicit api_key saveConfig: %v", err)
 		}
-		if got := live.Load().APIKey; got != "panel-override" {
+		if got := live.Load().APIKeyHash; got != httpauth.HashKey("panel-override") {
 			t.Fatalf("显式提交 api_key 未生效: got %q", got)
 		}
 	})
