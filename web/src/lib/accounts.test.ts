@@ -4,9 +4,13 @@
 
 import { describe, expect, it } from 'vitest'
 import {
-  accountHealth, accountName, activeRateLimits, batchParam, batchSummary, blockedLabel, cardSortKey, creditPercent, creditsText, cstDay, filterAccounts, groupLine, isFrozen,
-  livenessModels, livenessSummary, namesOf, NO_GROUP, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, notesOf, parseCardSort, poolCredits, providerCheckinDoneToday, providerCheckinSummary, raccoonMobileRewardDone, rateLimitInfo, relabel, sortAccounts, supportsProviderCheckin, supportsRaccoonMobileReward,
+  accountHealth, accountName, activeRateLimits, batchParam, batchSummary, blockedLabel, cardSortKey, checkinNotice, creditPercent, creditsText, cstDay, filterAccounts, groupLine, isFrozen,
+  livenessModels, livenessSummary, MAX_PRIORITY, MIN_PRIORITY, namesOf, NO_GROUP, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, notesOf, parseCardSort, poolCredits,
+  providerCheckinDoneToday, providerCheckinSummary, raccoonMobileRewardDone, rateLimitInfo, relabel, sortAccounts, summarizeAccountStates, summarizeWorkBuddyByRealm,
+  supportsProviderCheckin, supportsRaccoonMobileReward,
 } from './accounts'
+import { adaptivePoolPollMs } from './queries'
+import { paginate } from './pagination'
 import type { Account, Model } from './types'
 
 const base: Account = {
@@ -14,6 +18,21 @@ const base: Account = {
 }
 const now = Date.parse('2026-09-28T12:00:00Z')
 const iso = (ms: number) => new Date(ms).toISOString()
+
+describe('checkinNotice', () => {
+  it('签到和余额刷新分别判断，查到余额也不能把失败当成成功', () => {
+    expect(checkinNotice({ checkin_done: false, credits: 25, checkin_message: '活动未开启' }))
+      .toEqual({ level: 'danger', text: '签到失败：活动未开启' })
+    expect(checkinNotice({ checkin_done: true, credits: 0, credits_total: 200 }))
+      .toEqual({ level: 'success', text: '签到成功，积分 0 / 200' })
+    expect(checkinNotice({ checkin_done: true, checkin_message: '已签' }))
+      .toEqual({ level: 'success', text: '今日已签到' })
+    expect(checkinNotice({ checkin_done: true, balance_error: '超时' }))
+      .toEqual({ level: 'warning', text: '签到成功，刷新余额失败：超时' })
+    expect(checkinNotice({ checkin_done: false, checkin_message: '已结束', balance_error: '超时' }))
+      .toEqual({ level: 'danger', text: '签到失败：已结束，刷新余额失败：超时' })
+  })
+})
 
 describe('accountHealth', () => {
   it('禁用优先于冷却', () => {
@@ -397,5 +416,60 @@ describe('商汤小浣熊辅助函数', () => {
       expires_at: '1797251315',
     })
     expect(strExp.expires_at).toBe(1797251315)
+  })
+})
+
+describe('负优先级、优先级排序与分域统计 / 分页辅助', () => {
+  it('支持 -99～99 负优先级展示与按优先级稳定排序', () => {
+    expect(MIN_PRIORITY).toBe(-99)
+    expect(MAX_PRIORITY).toBe(99)
+    expect(groupLine({ priority: -1 }, () => undefined)).toBe('优先级 -1')
+    expect(groupLine({ priority: 0 }, () => undefined)).toBe('')
+    expect(parseCardSort('priority:ascending')).toEqual({ column: 'priority', direction: 'ascending' })
+    expect(cardSortKey({ column: 'priority', direction: 'descending' })).toBe('priority:descending')
+
+    const list: Account[] = [
+      { ...base, uid: 'def1' },
+      { ...base, uid: 'low', priority: 5 },
+      { ...base, uid: 'vip', priority: -10 },
+      { ...base, uid: 'def2', priority: 0 },
+      { ...base, uid: 'high', priority: -1 },
+    ]
+    expect(sortAccounts(list, 'priority', false).map((a) => a.uid)).toEqual(['vip', 'high', 'def1', 'def2', 'low'])
+    expect(sortAccounts(list, 'priority', true).map((a) => a.uid)).toEqual(['low', 'def1', 'def2', 'high', 'vip'])
+  })
+
+  it('按国内版与国际版分开统计账号状态和积分（排除已禁用）', () => {
+    const list: Account[] = [
+      { ...base, uid: 'cn1', realm: 'cn', credits: 100, credits_total: 200 },
+      { ...base, uid: 'cn2', realm: 'cn', disabled: true, credits: 900, credits_total: 1000 },
+      { ...base, uid: 'cn3', enterprise: true, credits: 2 ** 40, credits_total: -1 },
+      { ...base, uid: 'g1', realm: 'global', credits: 45, credits_total: 100 },
+      { ...base, uid: 'g2', realm: 'global', cool_remaining_sec: 30, credits: 25, credits_total: 50 },
+    ]
+    expect(summarizeAccountStates(list, now)).toEqual({
+      total: 5, healthy: 3, cooling: 1, disabled: 1, paused: 0, blocked: 0,
+    })
+    const realms = summarizeWorkBuddyByRealm(list, now)
+    expect(realms.hasBoth).toBe(true)
+    expect(realms.cn).toEqual({
+      realm: 'cn', total: 3, healthy: 2, cooling: 0, disabled: 1, paused: 0, blocked: 0, remain: 100, creditsTotal: 200, unlimited: 1,
+    })
+    expect(realms.global).toEqual({
+      realm: 'global', total: 2, healthy: 1, cooling: 1, disabled: 0, paused: 0, blocked: 0, remain: 70, creditsTotal: 150, unlimited: 0,
+    })
+    expect(summarizeWorkBuddyByRealm(list.slice(0, 2), now).hasBoth).toBe(false)
+  })
+
+  it('分页切片与大号池自适应轮询间隔', () => {
+    const nums = Array.from({ length: 50 }, (_, i) => i + 1)
+    expect(paginate(nums, 1, 24)).toEqual({ items: nums.slice(0, 24), page: 1, totalPages: 3, start: 1, end: 24 })
+    expect(paginate(nums, 99, 24)).toEqual({ items: nums.slice(48, 50), page: 3, totalPages: 3, start: 49, end: 50 })
+    expect(paginate(nums, 2, 0)).toEqual({ items: nums, page: 1, totalPages: 1, start: 1, end: 50 })
+    expect(paginate([], 1, 24)).toEqual({ items: [], page: 1, totalPages: 1, start: 0, end: 0 })
+
+    expect(adaptivePoolPollMs(10, 5000)).toBe(5000)
+    expect(adaptivePoolPollMs(50, 5000)).toBe(15_000)
+    expect(adaptivePoolPollMs(200, 5000)).toBe(30_000)
   })
 })

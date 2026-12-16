@@ -130,8 +130,31 @@ export function creditsText(credits: number | null | undefined, total: number | 
   return total && total > 0 ? credits + ' / ' + total : String(credits)
 }
 
+export interface CheckinResp {
+  checkin_done: boolean
+  checkin_message?: string
+  enterprise?: boolean
+  credits?: number
+  credits_total?: number
+  balance_error?: string
+}
+
+/** 单号签到与余额刷新各有结果，HTTP 200 只表示面板处理完了请求。 */
+export function checkinNotice(r: CheckinResp) {
+  const balanceError = r.balance_error ? `，刷新余额失败：${r.balance_error}` : ''
+  if (r.enterprise) return { level: 'warning', text: (r.checkin_message || '企业账号跳过签到') + balanceError } as const
+  if (!r.checkin_done) {
+    const reason = r.checkin_message ? `：${r.checkin_message}` : ''
+    return { level: 'danger', text: '签到失败' + reason + balanceError } as const
+  }
+  const title = r.checkin_message ? '今日已签到' : '签到成功'
+  if (balanceError) return { level: 'warning', text: title + balanceError } as const
+  const credits = r.credits != null ? '，积分 ' + creditsText(r.credits, r.credits_total) : ''
+  return { level: 'success', text: title + credits } as const
+}
+
 /** 池内合计（统计卡）与最高余额（没有总额的号按它算进度）：已禁用账号不计入；不限量的号单独计数 */
-export function poolCredits(list: Account[]) {
+export function poolCredits(list: readonly Account[]) {
   let remain = 0, total = 0, unlimited = 0, max = 1
   for (const a of list) {
     if (a.disabled) continue
@@ -145,6 +168,67 @@ export function poolCredits(list: Account[]) {
   return { remain, total, unlimited, max }
 }
 
+export interface AccountStateCounts {
+  total: number
+  healthy: number
+  cooling: number
+  disabled: number
+  paused: number
+  blocked: number
+}
+
+/** 统计一组 WorkBuddy 账号各健康状态数量，口径与后端总览一致 */
+export function summarizeAccountStates(list: readonly Account[], fetchedAt: number): AccountStateCounts {
+  const out: AccountStateCounts = { total: list.length, healthy: 0, cooling: 0, disabled: 0, paused: 0, blocked: 0 }
+  for (const a of list) {
+    switch (accountHealth(a, fetchedAt).state) {
+      case 'ok': out.healthy++; break
+      case 'cooling': out.cooling++; break
+      case 'disabled': out.disabled++; break
+      case 'paused': out.paused++; break
+      case 'blocked': out.blocked++; break
+    }
+  }
+  return out
+}
+
+export interface RealmSummary extends AccountStateCounts {
+  realm: 'cn' | 'global'
+  remain: number
+  creditsTotal: number
+  unlimited: number
+}
+
+/** 按国内版（cn）与国际版（global）分开统计 WorkBuddy 账号数、可用数与剩余/总积分（排除已禁用账号） */
+export function summarizeWorkBuddyByRealm(list: readonly Account[], fetchedAt: number): {
+  cn: RealmSummary
+  global: RealmSummary
+  hasBoth: boolean
+} {
+  const cnList: Account[] = []
+  const globalList: Account[] = []
+  for (const a of list) {
+    if (a.realm === 'global') globalList.push(a)
+    else cnList.push(a)
+  }
+  const build = (realm: 'cn' | 'global', items: Account[]): RealmSummary => {
+    const counts = summarizeAccountStates(items, fetchedAt)
+    const credits = poolCredits(items)
+    return {
+      realm,
+      ...counts,
+      remain: credits.remain,
+      creditsTotal: credits.total,
+      unlimited: credits.unlimited,
+    }
+  }
+  return {
+    cn: build('cn', cnList),
+    global: build('global', globalList),
+    hasBoth: cnList.length > 0 && globalList.length > 0,
+  }
+}
+
 /** 积分进度百分比：不限量为满；有总额按 剩余/总额；旧数据没有总额时按池内最高 = 100% */
 export function creditPercent(a: Account, poolMax: number): number {
   if (isUnlimited(a)) return 100
@@ -153,13 +237,15 @@ export function creditPercent(a: Account, poolMax: number): number {
   return Math.min(100, Math.round((c / Math.max(1, poolMax)) * 100))
 }
 
-export type AccountSortKey = 'name' | 'credits' | 'errors' | 'last_success'
+export type AccountSortKey = 'name' | 'priority' | 'credits' | 'errors' | 'last_success'
 
 export type AccountSortDirection = 'ascending' | 'descending'
 
 /** 卡片视图的排序选项：卡片没有表头可点，用下拉选；值是「排序键:方向」，default = 接口返回的原顺序 */
 export const CARD_SORT_OPTIONS: { id: string; label: string }[] = [
   { id: 'default', label: '默认顺序' },
+  { id: 'priority:ascending', label: '优先级从高到低' },
+  { id: 'priority:descending', label: '优先级从低到高' },
   { id: 'credits:descending', label: '积分从多到少' },
   { id: 'credits:ascending', label: '积分从少到多' },
   { id: 'errors:descending', label: '失败从多到少' },
@@ -233,16 +319,17 @@ export function sortAccounts(list: Account[], key: AccountSortKey | null, desc: 
   const val = (a: Account): number | string => {
     switch (key) {
       case 'name': return accountName(a).toLowerCase()
+      case 'priority': return a.priority ?? 0
       case 'credits': return a.credits ?? -1
       case 'errors': return a.err_total || 0
       case 'last_success': return timeMs(a.last_success) ?? 0
     }
   }
-  const out = [...list].sort((x, y) => {
+  const factor = desc ? -1 : 1
+  return [...list].sort((x, y) => {
     const a = val(x), b = val(y)
-    return a < b ? -1 : a > b ? 1 : 0
+    return (a < b ? -1 : a > b ? 1 : 0) * factor
   })
-  return desc ? out.reverse() : out
 }
 
 /** 上次测活的一句话：「通 · 首字 1.2s · 共 2.3s」「不通（429）：原因」 */
@@ -327,7 +414,8 @@ export function groupLine(a: Pick<Account, 'groups' | 'priority'>, nameOf: (id: 
   return [names.length ? '分组 ' + names.join('、') : '', a.priority ? '优先级 ' + a.priority : ''].filter(Boolean).join(' · ')
 }
 
-/** 优先级的上限（pool.MaxPriority），下限 0 */
+/** 优先级的下限与上限（pool.MinPriority / pool.MaxPriority），默认 0，越小越先用 */
+export const MIN_PRIORITY = -99
 export const MAX_PRIORITY = 99
 
 /** 账号表多选后的批量操作（POST /panel/api/accounts/batch），菜单按这个顺序列；checkin 仅平台账号批量支持 */

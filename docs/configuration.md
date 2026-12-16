@@ -116,7 +116,7 @@
 | `upstream.header_timeout_seconds` | 同 `timeout_seconds` | 聊天请求等到首字节的上限 |
 | `upstream.idle_timeout_seconds` | `300` | 聊天流中途无数据的上限 |
 | `upstream.user_agent` | 空 | 出站 User-Agent 整体覆盖（任务中心的桌面端上报、外观设置、专家列表除外）。空 = 按请求的来源取官方的 UA：对话、模型目录由桌面端内置的 CLI 发，形如 `WorkBuddy/<client_version> <应用名>/<client_version> CLI/<cli_version>`；联网搜索也由内置 CLI 发，但不经它的请求框架，是 `CLI/<client_version>`；登录、刷新令牌、上报由桌面端后台服务发，两段都是应用名：`<应用名>/<client_version> <应用名>/<client_version> CLI/<cli_version>`；积分、签到由后台服务另用 axios 发，是 `axios/1.16.1`；成长中心、积分补偿、新手礼包、试用只在官网网页上调，用 Mac 上 Chrome 的 UA。应用名国内版是 `WorkBuddy`，国际版是 `workbuddy-ai` |
-| `upstream.client_version` | 空（国内版 `5.13.1`，国际版 `5.12.4`） | UA、`X-IDE-Version` 与 `X-Client-Version` 里的桌面端版本；填了就两个域都用这个值 |
+| `upstream.client_version` | 空（国内版 `5.13.1`，国际版 `5.12.5`） | UA、`X-IDE-Version` 与 `X-Client-Version` 里的桌面端版本；填了就两个域都用这个值 |
 | `upstream.cli_version` | 空（国内版 `2.185.0`，国际版 `2.181.0`） | UA 里 `CLI/` 段与 `extra_vars.harnessMetadata.harnessVersion` 的版本，是各域桌面端内置 CLI 的版本；填了就两个域都用这个值。联网搜索的 UA 例外：官方在那里写的是桌面端版本（`client_version`） |
 | `upstream.client_name` | 空（= `WorkBuddy`） | 对话请求的归属头。空或 `WorkBuddy` 时按官方桌面端发送 `X-Agent-Purpose`、`X-IDE-Name`、`X-IDE-Type`、`X-IDE-Version`，并对第一方桌面请求发送 `X-Client-Version`、`X-Client-Platform`、`X-Client-Product`；配 `SaaS` 是旧行为，不发这几组头（联网搜索同样不带 `X-IDE-*` 与 `X-Client-*`），积分、签到这类请求不带 UA。`X-Product` 不受这项影响，带它的请求和官方一样固定为 `SaaS` |
 | `upstream.device_token` | 空 | 设备风控头 `X-Device-Token` 的全局兜底值；单个凭证文件里的 `device_token` 优先。签到、登录的发起授权，以及对话都带（对话只在填了才带——网关在 Linux 做不出真令牌，没填就不发），见[官方客户端对照](official-client.md#几类请求) |
@@ -255,7 +255,7 @@
 
 | 变量 | 说明 |
 |---|---|
-| `HTTPS_PROXY`、`https_proxy`、`HTTP_PROXY`、`http_proxy`、`ALL_PROXY`、`all_proxy` | 代理地址，按这个顺序取第一个非空的。支持 `http://`、`https://`、`socks5://`、`socks5h://`，没写协议按 `http://`；要认证的把用户名密码写进地址，如 `http://user:pass@127.0.0.1:7890` |
+| `HTTPS_PROXY`、`https_proxy`、`HTTP_PROXY`、`http_proxy`、`ALL_PROXY`、`all_proxy` | 代理地址，按这个顺序取第一个非空的。支持 `http://`、`https://`、`socks5://`、`socks5h://`，没写协议按 `http://`；其中 `socks5://` 对齐 `curl` 由网关本地解析域名（IPv4 优先），`socks5h://` 交给代理解析。要认证的把用户名密码写进地址，如 `http://user:pass@127.0.0.1:7890` |
 | `NO_PROXY`、`no_proxy` | 不走代理的域名，逗号分隔：`*` 全部直连，`example.com` 连同子域，`.example.com` 只管子域 |
 
 - 隧道里照样伪装官方客户端的 TLS 指纹（`upstream.tls_fingerprint`），走不走代理上游看到的握手都一样。
