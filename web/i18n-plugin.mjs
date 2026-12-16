@@ -216,7 +216,7 @@ export function i18nPlugin() {
       const clean = id.split('?')[0]
       if (!/\.(ts|tsx)$/.test(clean)) return null
       if (clean.includes('/node_modules/')) return null
-      if (clean.includes('/src/lib/i18n.ts') || clean.includes('/src/lib/i18n-dict.ts')) return null
+      if (clean.includes('/src/lib/i18n.ts') || clean.includes('/src/lib/i18n-dict.ts') || clean.includes('/src/lib/i18n-server.ts')) return null
       if (!clean.startsWith(SRC_DIR)) return null
       if (/\.test\./.test(clean)) return null
       if (!hasZh(code)) return null
@@ -238,7 +238,7 @@ export function collectKeysFromDir(dir = SRC_DIR) {
       const p = path.join(d, ent.name)
       if (ent.isDirectory()) walk(p)
       else if (/\.(ts|tsx)$/.test(ent.name) && !/\.test\./.test(ent.name)) {
-        if (p.endsWith('/lib/i18n.ts') || p.endsWith('/lib/i18n-dict.ts')) continue
+        if (p.endsWith('/lib/i18n.ts') || p.endsWith('/lib/i18n-dict.ts') || p.endsWith('/lib/i18n-server.ts')) continue
         const code = fs.readFileSync(p, 'utf8')
         if (!hasZh(code)) continue
         const r = collect(code, p)

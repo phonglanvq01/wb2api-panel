@@ -1,0 +1,51 @@
+// SPDX-FileCopyrightText: 2026 yreidev 与贡献者（见 NOTICE）
+// SPDX-License-Identifier: AGPL-3.0-only
+// 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
+
+import { afterEach, describe, expect, it } from 'vitest'
+import { translateDeep, translateServerText } from './i18n-server'
+
+const originalWindow = (globalThis as { window?: unknown }).window
+
+function useEnglish(): void {
+  ;(globalThis as { window?: unknown }).window = {
+    localStorage: { getItem: () => 'en' },
+  }
+}
+
+afterEach(() => {
+  if (originalWindow === undefined) delete (globalThis as { window?: unknown }).window
+  else (globalThis as { window?: unknown }).window = originalWindow
+})
+
+describe('backend message translation', () => {
+  it('translates exact backend messages', () => {
+    useEnglish()
+    expect(translateServerText('没有可用账号：请先在面板添加账号再查询')).toBe(
+      'No available accounts: please add accounts in the panel before querying',
+    )
+  })
+
+  it('translates Go fmt templates and nested wrapped errors', () => {
+    useEnglish()
+    expect(translateServerText('优先级要在 0～99 之间')).toBe('Priority must be between 0 and 99')
+    expect(translateServerText('对话请求: 没有可用账号：请先在面板添加账号再查询')).toBe(
+      'Chat request: No available accounts: please add accounts in the panel before querying',
+    )
+  })
+
+  it('leaves messages untouched in Chinese mode', () => {
+    delete (globalThis as { window?: unknown }).window
+    expect(translateServerText('没有可用账号：请先在面板添加账号再查询')).toBe(
+      '没有可用账号：请先在面板添加账号再查询',
+    )
+  })
+
+  it('translates nested JSON payloads in English mode', () => {
+    useEnglish()
+    expect(translateDeep({ error: '失败', items: ['模型'] })).toEqual({
+      error: 'Failed',
+      items: ['Model'],
+    })
+  })
+})

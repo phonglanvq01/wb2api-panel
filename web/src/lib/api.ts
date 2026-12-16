@@ -3,6 +3,7 @@
 // 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 // 面板接口请求：统一带上访问密钥（Bearer，与 /v1/* 同一口径），401 时通知外壳弹出密钥框。
+import { translateDeep } from './i18n-server'
 
 const KEY_STORAGE = 'wb2api.key'
 
@@ -43,7 +44,8 @@ async function handle<T>(r: Response): Promise<T> {
     window.dispatchEvent(new Event(AUTH_EVENT))
     throw new ApiError('密钥无效或未填写', 401)
   }
-  const d = (await r.json().catch(() => ({}))) as { error?: string }
+  const raw = (await r.json().catch(() => ({}))) as unknown
+  const d = translateDeep(raw) as { error?: string }
   if (!r.ok) throw new ApiError(d.error || 'HTTP ' + r.status, r.status)
   return d as T
 }

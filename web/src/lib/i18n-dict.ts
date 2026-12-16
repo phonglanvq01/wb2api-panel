@@ -6,6 +6,9 @@
 // extracted from the upstream panel source (with {0}, {1}, ... for template
 // placeholders). Missing keys fall back to the Chinese source string.
 export const EN: Record<string, string> = {
+  "API 密钥哈希（可选）": "API key hash (optional)",
+  "sha256:<64 位十六进制>": "sha256:<64 hex chars>",
+  "用 SHA-256 代替明文 api_key 保存；设置后把 api_key 留空即可用原密钥登录。api_key 与哈希任一匹配都放行。": "Store a SHA-256 hash instead of plaintext api_key; after setting it, leave api_key empty and log in with the original key. Either api_key or the hash matching is accepted.",
   "修改版": "Modified fork",
   "English UI fork of yreidev/workbuddy2api-panel": "English UI fork of yreidev/workbuddy2api-panel",
   "先": "First",
