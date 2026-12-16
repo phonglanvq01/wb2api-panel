@@ -43,76 +43,62 @@ test('install-linux.sh 语法合法且包含 AGPL-3.0 SPDX 声明头', () => {
 })
 
 test('dry-run 默认 latest 与指定版本/架构/参数渲染正确', () => {
-  const outLatest = runScript(['--dry-run'], { WB2A_ARCH: 'x86_64' })
+  const env = { HOME: '/home/tester', XDG_DATA_HOME: '', XDG_CONFIG_HOME: '', WB2A_ARCH: 'x86_64' }
+  const dir = '/home/tester/.local/share/workbuddy2api'
+  const outLatest = runScript(['--dry-run'], env)
   assert.match(outLatest, /releases\/download\/latest\/wb2api-panel-linux-amd64\.tar\.gz/)
   assert.match(outLatest, /releases\/download\/latest\/checksums\.txt/)
-  assert.match(outLatest, /\/opt\/workbuddy2api\/\.config -> \/opt\/workbuddy2api\/data\/qoder-umid\/sdk/)
-  assert.match(outLatest, /^ProtectHome=true$/m)
-  assert.match(outLatest, /^ReadWritePaths=\/opt\/workbuddy2api\/auths \/opt\/workbuddy2api\/data$/m)
-  assert.match(outLatest, /grep api_key \/opt\/workbuddy2api\/data\/config\.json/)
-  assert.doesNotMatch(outLatest, /MemoryDenyWriteExecute|NoExecPaths/)
+  assert.match(outLatest, /\/home\/tester\/.local\/share\/workbuddy2api\/\.config -> \/home\/tester\/.local\/share\/workbuddy2api\/data\/qoder-umid\/sdk/)
+  assert.match(outLatest, /^WorkingDirectory=\/home\/tester\/\.local\/share\/workbuddy2api$/m)
+  assert.match(outLatest, /^Environment=HOME=\/home\/tester\/\.local\/share\/workbuddy2api$/m)
+  assert.match(outLatest, /^ExecStart=\/home\/tester\/\.local\/share\/workbuddy2api\/wb2api -config \/home\/tester\/\.local\/share\/workbuddy2api\/data\/config\.json$/m)
+  assert.match(outLatest, /^WantedBy=default\.target$/m)
+  assert.match(outLatest, /\/home\/tester\/\.config\/systemd\/user\/workbuddy2api\.service/)
+  assert.match(outLatest, /systemctl --user enable --now/)
+  assert.doesNotMatch(outLatest, /ProtectHome|ProtectSystem|ReadWritePaths|User=|Group=|MemoryDenyWriteExecute|NoExecPaths/)
+  assert.match(outLatest, /grep api_key \/home\/tester\/\.local\/share\/workbuddy2api\/data\/config\.json/)
 
   const outVer = runScript(
-    ['--dry-run', '--version', '1.14.0-rc.1', '--dir', '/home/ops/wb2api', '--user', 'ops', '--service', 'wb2a.service', '--listen', '127.0.0.1:8080', '--proxy', 'http://127.0.0.1:7890'],
-    { WB2A_ARCH: 'aarch64' },
+    ['--dry-run', '--version', '1.14.0-rc.1', '--dir', '/home/ops/wb2api', '--service', 'wb2a.service', '--listen', '127.0.0.1:8080', '--proxy', 'http://127.0.0.1:7890'],
+    { ...env, WB2A_ARCH: 'aarch64' },
   )
   assert.match(outVer, /releases\/download\/v1\.14\.0-rc\.1\/wb2api-panel-v1\.14\.0-rc\.1-linux-arm64\.tar\.gz/)
   assert.match(outVer, /releases\/download\/v1\.14\.0-rc\.1\/checksums\.txt/)
-  assert.match(outVer, /^User=ops$/m)
-  assert.match(outVer, /^ProtectHome=false$/m)
   assert.match(outVer, /^Environment=WB2A_LISTEN=127\.0\.0\.1:8080$/m)
   assert.match(outVer, /^Environment=HTTPS_PROXY=http:\/\/127\.0\.0\.1:7890$/m)
   assert.match(outVer, /^Environment=HTTP_PROXY=http:\/\/127\.0\.0\.1:7890$/m)
   assert.match(outVer, /^Environment=ALL_PROXY=http:\/\/127\.0\.0\.1:7890$/m)
-  assert.match(outVer, /\/etc\/systemd\/system\/wb2a\.service/)
+  assert.match(outVer, /\/home\/tester\/\.config\/systemd\/user\/wb2a\.service/)
 
-  const outRoot = runScript(['--dry-run', '--dir', '/root/wb2api'], { WB2A_ARCH: 'x86_64' })
-  assert.match(outRoot, /^ProtectHome=false$/m)
+  const outRoot = runScript(['--dry-run', '--dir', '/root/wb2api'], env)
+  assert.match(outRoot, /^WorkingDirectory=\/root\/wb2api$/m)
+  assert.doesNotMatch(outRoot, /ProtectHome/)
 
-  const outNoSystemd = runScript(['--dry-run', '--no-systemd'], { WB2A_ARCH: 'x86_64' })
+  const outNoSystemd = runScript(['--dry-run', '--no-systemd'], env)
   assert.match(outNoSystemd, /跳过（--no-systemd）/)
   assert.doesNotMatch(outNoSystemd, /\[Unit\]/)
 
   // systemd % specifier 转义：代理密码含 %40 与目录含 % 须转义为 %%
   const outPct = runScript(
     ['--dry-run', '--dir', '//home//ops/wb%20api///', '--proxy', 'http://user:p%40ss@127.0.0.1:7890'],
-    { WB2A_ARCH: 'x86_64' },
+    env,
   )
-  assert.match(outPct, /^ProtectHome=false$/m)
   assert.match(outPct, /^WorkingDirectory=\/home\/ops\/wb%%20api$/m)
   assert.match(outPct, /^Environment=HOME=\/home\/ops\/wb%%20api$/m)
   assert.match(outPct, /^ExecStart=\/home\/ops\/wb%%20api\/wb2api -config \/home\/ops\/wb%%20api\/data\/config\.json$/m)
-  assert.match(outPct, /^ReadWritePaths=\/home\/ops\/wb%%20api\/auths \/home\/ops\/wb%%20api\/data$/m)
   assert.match(outPct, /^Environment=HTTPS_PROXY=http:\/\/user:p%%40ss@127\.0\.0\.1:7890$/m)
   assert.match(outPct, /^Environment=HTTP_PROXY=http:\/\/user:p%%40ss@127\.0\.0\.1:7890$/m)
   assert.match(outPct, /^Environment=ALL_PROXY=http:\/\/user:p%%40ss@127\.0\.0\.1:7890$/m)
 })
 
-test('已有用户主组解析（User 与 Group 不同名时按 id -gn 解析）', (t) => {
-  const work = mkdtempSync(join(tmpdir(), 'wb2a-group-test-'))
-  t.after(() => rmSync(work, { recursive: true, force: true }))
-  const binDir = join(work, 'bin')
-  mkdirSync(binDir, { recursive: true })
-  const realId = execFileSync('sh', ['-c', 'command -v id'], { encoding: 'utf8' }).trim()
-  writeFileSync(
-    join(binDir, 'id'),
-    `#!/usr/bin/env bash
-if [[ "$1" == "-gn" && "$2" == "nobody" ]]; then
-  echo "nogroup"
-  exit 0
-fi
-exec "${realId}" "$@"
-`,
-    { mode: 0o755 },
-  )
-  const out = runScript(['--dry-run', '--user', 'nobody'], { PATH: `${binDir}:${process.env.PATH}`, WB2A_ARCH: 'x86_64' })
-  assert.match(out, /^User=nobody$/m)
-  assert.match(out, /^Group=nogroup$/m)
-  assert.match(out, /运行用户：nobody:nogroup/)
-
+test('install-linux.sh 使用用户级 systemd（无需 root）', () => {
   const src = readFileSync(SCRIPT, 'utf8')
-  assert.match(src, /useradd --system --user-group/)
-  assert.match(src, /chown -R "\$\{RUN_USER\}:\$\{RUN_GROUP\}"/)
+  assert.match(src, /systemctl --user daemon-reload/)
+  assert.match(src, /systemctl --user enable --now/)
+  assert.match(src, /journalctl --user -u/)
+  assert.doesNotMatch(src, /sudo bash/)
+  assert.doesNotMatch(src, /useradd --system --user-group/)
+  assert.doesNotMatch(src, /chown -R "\$\{RUN_USER\}:\$\{RUN_GROUP\}"/)
 })
 
 test('卸载 dry-run 与非法参数边界校验', () => {

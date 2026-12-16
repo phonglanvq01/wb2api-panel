@@ -72,17 +72,17 @@ docker compose restart      # 重启
 docker compose down         # 停止并移除容器，./auths 与 ./data 不受影响
 ```
 
-## Linux 一键安装（systemd）
+## Linux 一键安装（用户级 systemd，无需 sudo）
 
-适合在 Linux 服务器（`linux/amd64`、`linux/arm64`）上直接运行预编译二进制并托管给 `systemd`，免装 Docker。脚本会自动识别架构、从 GitHub Releases 下载包并强制校验 `checksums.txt`（SHA-256），保留 `LICENSE`/`NOTICE`，创建专用系统用户与 `auths/`、`data/`、`data/qoder-umid/sdk`（`0700`）目录，并在安装目录下建立 `.config -> data/qoder-umid/sdk` 软链以持久化 Qoder UMID SDK 状态。
+适合在 Linux 服务器（`linux/amd64`、`linux/arm64`）上直接以当前用户运行预编译二进制并托管给 `systemctl --user`，免装 Docker，也不需要 root / sudo。脚本会自动识别架构、从 GitHub Releases 下载包并强制校验 `checksums.txt`（SHA-256），保留 `LICENSE`/`NOTICE`，创建 `auths/`、`data/`、`data/qoder-umid/sdk`（`0700`）目录，并在安装目录下建立 `.config -> data/qoder-umid/sdk` 软链以持久化 Qoder UMID SDK 状态。
 
 ```bash
-# 安装最新正式构建并配置 systemd 服务（默认装到 /opt/workbuddy2api）
-curl -fsSL https://raw.githubusercontent.com/yreidev/workbuddy2api-panel/main/scripts/install-linux.sh | sudo bash
+# 安装最新构建并配置用户级 systemd 服务（默认装到 ~/.local/share/workbuddy2api）
+curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh | bash
 
 # 安装指定版本、监听本机端口并通过代理下载与出站
-curl -fsSL https://raw.githubusercontent.com/yreidev/workbuddy2api-panel/main/scripts/install-linux.sh \
-  | sudo bash -s -- --version 1.14.0 --listen 127.0.0.1:7863 --proxy http://127.0.0.1:7890
+curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh \
+  | bash -s -- --version 1.14.0 --listen 127.0.0.1:7863 --proxy http://127.0.0.1:7890
 
 # 仅预览计划与 systemd 单元内容（不联网、不改文件）
 bash scripts/install-linux.sh --dry-run
@@ -93,9 +93,8 @@ bash scripts/install-linux.sh --dry-run
 | 参数 | 默认值 | 说明 |
 |---|---|---|
 | `--version <ver>` | `latest` | 指定版本（如 `1.14.0`、`v1.14.0`、`1.14.0-rc.1`）；`latest` 对应 Releases 滚动构建 |
-| `--dir <path>` | `/opt/workbuddy2api` | 安装目录（绝对路径；若位于 `/home` 或 `/root` 下会自动把 systemd `ProtectHome` 设为 `false`） |
-| `--user <name>` | `wb2api` | systemd 运行用户，不存在时自动建系统用户 |
-| `--service <name>` | `workbuddy2api` | systemd 服务名 |
+| `--dir <path>` | `~/.local/share/workbuddy2api` | 安装目录（绝对路径） |
+| `--service <name>` | `workbuddy2api` | 用户级 systemd 服务名（单元写到 `~/.config/systemd/user/<name>.service`） |
 | `--listen <addr>` | — | 写入 systemd 环境变量 `WB2A_LISTEN`（不传则走 `config.json` 默认 `:7863`） |
 | `--proxy <url>` | — | 下载代理，同时写入 systemd 的 `HTTPS_PROXY` / `HTTP_PROXY` / `ALL_PROXY` |
 | `--no-systemd` | 关 | 仅下载校验并解包布置目录，不写 systemd 单元也不启动服务 |
@@ -105,10 +104,11 @@ bash scripts/install-linux.sh --dry-run
 
 几点说明：
 
-- **查看生成的管理员密钥**：脚本不会把 `api_key` 明文打印到终端或日志，首次启动后执行 `sudo grep api_key /opt/workbuddy2api/data/config.json` 查看。
+- **查看生成的管理员密钥**：脚本不会把 `api_key` 明文打印到终端或日志，首次启动后执行 `grep api_key ~/.local/share/workbuddy2api/data/config.json` 查看。
+- **日常管理**：`systemctl --user status workbuddy2api`、`journalctl --user -u workbuddy2api -f`、`systemctl --user restart workbuddy2api`。若希望退出登录后继续运行，可执行 `loginctl enable-linger $(id -un)`（可能需要管理员授权）。
 - **重复运行即安全升级**：再次执行脚本会先停服替换主程序，不触碰 `auths/` 与 `data/`；主程序启动时如检测到比旧版面板一键更新（`data/bin/`）更新的版本，会自动以主程序为准并清理旧缓存。
-- **systemd 单元与一键更新 / Qoder UMID 兼容**：仓库同时提供参考模板 [`deploy/systemd/workbuddy2api.service`](../deploy/systemd/workbuddy2api.service)，不启用 `MemoryDenyWriteExecute` 也不对 `data/` 设 `NoExecPaths`，以兼容面板一键更新原地 `execve` 与 Qoder UMID helper 执行。
-- **Qoder 自动 UMID 运行依赖**：独立二进制需宿主机具备 glibc 与 `libstdc++`（经代理初始化/刷新还需 `proxychains4`）；原生 ARM64 硬件尚未实测（未确认），见[Qoder 设备身份](qoder-device-identity.md)。
+- **systemd 单元与一键更新 / Qoder UMID 兼容**：用户级单元不启用 `ProtectSystem` / `ProtectHome` / `MemoryDenyWriteExecute`，也不对 `data/` 设 `NoExecPaths`，以兼容面板一键更新原地 `execve` 与 Qoder UMID helper 执行；仓库另提供系统级参考模板 [`deploy/systemd/workbuddy2api.service`](../deploy/systemd/workbuddy2api.service)（需要 root 时可自行改用）。
+- **Qoder 自动 UMID 运行依赖**：独立二进制需宿主机具备 glibc 与 `libstdc++`（经代理初始化/刷新还需 `proxychains4`），原生 ARM64 硬件尚未实测（未确认），见[Qoder 设备身份](qoder-device-identity.md)。
 
 ## 单文件二进制
 

@@ -8,6 +8,8 @@
 
 **English UI fork:** switch between English and Chinese with the language button in the panel header (English is selected automatically unless the browser language is Chinese). Everything below is the upstream README.
 
+**Install without Docker (user-level systemd, no sudo):** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh | bash` — installs to `~/.local/share/workbuddy2api` and writes `~/.config/systemd/user/workbuddy2api.service`. See [docs/deployment.md](docs/deployment.md).
+
 **把腾讯 WorkBuddy 账号变成 OpenAI 兼容 API，Claude Code、Codex 直接接入，出站请求照官方客户端逐项对齐**
 
 Claude Code / Codex 直连 · 模型路由 · 请求头对齐官方桌面端 5.13.1 · 主备入口与 HTTPDNS 自动切换 · 国内 / 国际双域合池 · 企业号用上 Claude · 积分任务全自动 · 面板一键更新

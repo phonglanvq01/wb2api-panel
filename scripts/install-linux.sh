@@ -3,16 +3,16 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
-# Linux 一键安装 / 原地升级 / 卸载脚本（默认配置 systemd 服务）。
+# Linux 用户级 systemd 一键安装 / 原地升级 / 卸载脚本（无需 root / sudo）。
 # 从 GitHub Releases 下载对应架构的二进制压缩包并强制校验 checksums.txt（SHA-256），
 # 保留 LICENSE / NOTICE，创建 auths/、data/、data/qoder-umid/sdk 及 .config 软链。
 set -euo pipefail
 
-REPO="${WB2A_REPO:-yreidev/workbuddy2api-panel}"
+HOME="${HOME:?HOME 未设置，无法确定用户级安装目录}"
+REPO="${WB2A_REPO:-phonglanvq01/workbuddy2api-panel}"
 VERSION="latest"
-INSTALL_DIR="/opt/workbuddy2api"
-RUN_USER="wb2api"
-RUN_GROUP=""
+INSTALL_DIR="${WB2A_INSTALL_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/workbuddy2api}"
+USER_UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
 SERVICE_NAME="workbuddy2api"
 LISTEN_ADDR=""
 PROXY_URL=""
@@ -34,13 +34,16 @@ usage() {
 WorkBuddy2API Panel Linux 一键安装脚本
 
 用法：
-  sudo bash scripts/install-linux.sh [选项]
+  bash scripts/install-linux.sh [选项]
+
+用户级 systemd（systemctl --user）安装，不需要 sudo：
+  服务单元写到 ${XDG_CONFIG_HOME:-$HOME/.config}/systemd/user/<service>.service，
+  默认安装目录为 ${XDG_DATA_HOME:-$HOME/.local/share}/workbuddy2api。
 
 选项：
   --version <ver>     指定版本（默认 latest；可填如 1.14.0、v1.14.0、1.14.0-rc.1）
-  --dir <path>        安装目录（默认 /opt/workbuddy2api，须为绝对路径）
-  --user <name>       systemd 运行用户（默认 wb2api，不存在时自动创建系统用户）
-  --service <name>    systemd 服务名（默认 workbuddy2api）
+  --dir <path>        安装目录（默认 ~/.local/share/workbuddy2api，须为绝对路径）
+  --service <name>    用户级 systemd 服务名（默认 workbuddy2api）
   --listen <addr>     监听地址（写入 systemd 的 WB2A_LISTEN，如 127.0.0.1:7863）
   --proxy <url>       下载与服务出站代理（如 http://127.0.0.1:7890 或 socks5h://127.0.0.1:1080）
   --no-systemd        仅下载校验并解包布置目录，不写 systemd 单元也不启动服务
@@ -93,16 +96,6 @@ parse_args() {
       --dir=*)
         INSTALL_DIR="${1#*=}"
         require_value "--dir" "$INSTALL_DIR"
-        shift
-        ;;
-      --user)
-        require_value "$1" "${2:-}"
-        RUN_USER="$2"
-        shift 2
-        ;;
-      --user=*)
-        RUN_USER="${1#*=}"
-        require_value "--user" "$RUN_USER"
         shift
         ;;
       --service)
@@ -189,11 +182,6 @@ validate_args() {
     die "--dir 不能包含 . 或 .. 路径段：$INSTALL_DIR"
   fi
 
-  reject_unsafe_chars "--user" "$RUN_USER"
-  if [[ ! "$RUN_USER" =~ ^[a-z_][a-z0-9_-]*\$?$ ]]; then
-    die "--user 用户名不合法：$RUN_USER"
-  fi
-
   reject_unsafe_chars "--service" "$SERVICE_NAME"
   SERVICE_NAME="${SERVICE_NAME%.service}"
   if [[ -z "$SERVICE_NAME" || ! "$SERVICE_NAME" =~ ^[A-Za-z0-9._@-]+$ ]]; then
@@ -236,39 +224,28 @@ escape_systemd() {
   printf '%s' "${val//%/%%}"
 }
 
-resolve_run_group() {
-  RUN_GROUP="$(id -gn "$RUN_USER" 2>/dev/null || echo "$RUN_USER")"
-}
-
 render_service() {
-  local protect_home="true"
-  if [[ "$INSTALL_DIR" == "/home" || "$INSTALL_DIR" == /home/* || "$INSTALL_DIR" == "/root" || "$INSTALL_DIR" == /root/* ]]; then
-    protect_home="false"
-  fi
-  local group="${RUN_GROUP:-$RUN_USER}"
   local dir_sd listen_sd proxy_sd
   dir_sd="$(escape_systemd "$INSTALL_DIR")"
   listen_sd="$(escape_systemd "$LISTEN_ADDR")"
   proxy_sd="$(escape_systemd "$PROXY_URL")"
-  cat <<EOF
+  cat <<'UNITEOF'
 # SPDX-FileCopyrightText: 2026 yreidev 与贡献者（见 NOTICE）
 # SPDX-License-Identifier: AGPL-3.0-only
 # 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 [Unit]
-Description=WorkBuddy2API Panel 网关服务
-Documentation=https://github.com/yreidev/workbuddy2api-panel
+Description=WorkBuddy2API Panel 网关服务（用户级 systemd）
+Documentation=https://github.com/phonglanvq01/workbuddy2api-panel
 After=network-online.target
 Wants=network-online.target
 
 [Service]
 Type=simple
-User=${RUN_USER}
-Group=${group}
-WorkingDirectory=${dir_sd}
-Environment=HOME=${dir_sd}
-Environment=TZ=Asia/Shanghai
-EOF
+UNITEOF
+  printf 'WorkingDirectory=%s\n' "$dir_sd"
+  printf 'Environment=HOME=%s\n' "$dir_sd"
+  printf 'Environment=TZ=Asia/Shanghai\n'
   if [[ -n "$LISTEN_ADDR" ]]; then
     printf 'Environment=WB2A_LISTEN=%s\n' "$listen_sd"
   fi
@@ -277,8 +254,8 @@ EOF
     printf 'Environment=HTTP_PROXY=%s\n' "$proxy_sd"
     printf 'Environment=ALL_PROXY=%s\n' "$proxy_sd"
   fi
-  cat <<EOF
-ExecStart=${dir_sd}/wb2api -config ${dir_sd}/data/config.json
+  printf 'ExecStart=%s/wb2api -config %s/data/config.json\n' "$dir_sd" "$dir_sd"
+  cat <<'UNITEOF'
 Restart=on-failure
 RestartSec=5s
 TimeoutStopSec=30s
@@ -287,13 +264,10 @@ LimitNOFILE=65535
 
 NoNewPrivileges=true
 PrivateTmp=true
-ProtectSystem=strict
-ProtectHome=${protect_home}
-ReadWritePaths=${dir_sd}/auths ${dir_sd}/data
 
 [Install]
-WantedBy=multi-user.target
-EOF
+WantedBy=default.target
+UNITEOF
 }
 
 require_cmd() {
@@ -321,28 +295,8 @@ download_to() {
   curl "${curl_args[@]}" "$url"
 }
 
-ensure_system_user() {
-  if id -u "$RUN_USER" >/dev/null 2>&1; then
-    return
-  fi
-  local nologin="/usr/sbin/nologin"
-  if [[ ! -x "$nologin" ]]; then
-    nologin="/sbin/nologin"
-  fi
-  if [[ ! -x "$nologin" ]]; then
-    nologin="/bin/false"
-  fi
-  if command -v useradd >/dev/null 2>&1; then
-    useradd --system --user-group --home-dir "$INSTALL_DIR" --no-create-home --shell "$nologin" "$RUN_USER"
-  elif command -v adduser >/dev/null 2>&1; then
-    adduser --system --group --home "$INSTALL_DIR" --no-create-home --shell "$nologin" "$RUN_USER"
-  else
-    die "系统缺少 useradd/adduser，无法自动创建用户 ${RUN_USER}；请先手动创建或用 --user 指定已有用户"
-  fi
-}
-
 unit_path() {
-  printf '/etc/systemd/system/%s.service' "$SERVICE_NAME"
+  printf '%s/%s.service' "$USER_UNIT_DIR" "$SERVICE_NAME"
 }
 
 print_dry_run_uninstall() {
@@ -360,19 +314,14 @@ do_uninstall() {
     print_dry_run_uninstall
     return
   fi
-  if [[ "$NO_SYSTEMD" -eq 0 && "$(id -u)" -ne 0 ]]; then
-    die "卸载 systemd 服务需要 root 权限（请使用 sudo，或仅卸载用户目录时加 --no-systemd）"
-  fi
   if [[ "$NO_SYSTEMD" -eq 0 ]] && command -v systemctl >/dev/null 2>&1; then
     local up
     up="$(unit_path)"
-    if systemctl list-unit-files "${SERVICE_NAME}.service" >/dev/null 2>&1; then
-      systemctl stop "${SERVICE_NAME}.service" 2>/dev/null || true
-      systemctl disable "${SERVICE_NAME}.service" 2>/dev/null || true
-    fi
+    systemctl --user stop "${SERVICE_NAME}.service" 2>/dev/null || true
+    systemctl --user disable "${SERVICE_NAME}.service" 2>/dev/null || true
     if [[ -f "$up" ]]; then
       rm -f "$up"
-      systemctl daemon-reload
+      systemctl --user daemon-reload 2>/dev/null || true
     fi
   fi
 
@@ -403,9 +352,6 @@ do_uninstall() {
 }
 
 print_dry_run_install() {
-  if [[ "$NO_SYSTEMD" -eq 0 ]]; then
-    resolve_run_group
-  fi
   cat <<EOF
 [dry-run] 计划执行安装/升级：
   仓库：${REPO}
@@ -417,8 +363,8 @@ print_dry_run_install() {
   目录布置：${INSTALL_DIR}/auths（0700）、${INSTALL_DIR}/data（0700）、${INSTALL_DIR}/data/qoder-umid/sdk（0700）
   SDK 软链：${INSTALL_DIR}/.config -> ${INSTALL_DIR}/data/qoder-umid/sdk
   随包保留：wb2api、LICENSE、NOTICE、README.md、config.example.json、internal/providers/**/NOTICE
-  运行用户：$([[ "$NO_SYSTEMD" -eq 1 ]] && echo "当前用户（--no-systemd）" || echo "${RUN_USER}:${RUN_GROUP}")
-  systemd：$([[ "$NO_SYSTEMD" -eq 1 ]] && echo "跳过（--no-systemd）" || echo "写入 $(unit_path) 并启用启动")
+  运行用户：当前用户（systemd --user，无需 sudo）
+  systemd：$([[ "$NO_SYSTEMD" -eq 1 ]] && echo "跳过（--no-systemd）" || echo "写入 $(unit_path) 并执行 systemctl --user enable --now")
   查看密钥命令（不打印明文）：grep api_key ${INSTALL_DIR}/data/config.json
 EOF
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
@@ -434,9 +380,6 @@ do_install() {
     return
   fi
 
-  if [[ "$NO_SYSTEMD" -eq 0 && "$(id -u)" -ne 0 ]]; then
-    die "安装 systemd 服务需要 root 权限，请使用 sudo 运行（或加 --no-systemd 安装到有写权限的目录）"
-  fi
   require_cmd curl
   require_cmd tar
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
@@ -470,11 +413,9 @@ do_install() {
   [[ -f "${unpack_dir}/LICENSE" && -f "${unpack_dir}/NOTICE" ]] || die "压缩包内缺少 LICENSE 或 NOTICE"
 
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
-    ensure_system_user
-    resolve_run_group
-    if systemctl is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
+    if systemctl --user is-active --quiet "${SERVICE_NAME}.service" 2>/dev/null; then
       echo "检测到旧版服务正在运行，先停止以便安全原地升级..."
-      systemctl stop "${SERVICE_NAME}.service"
+      systemctl --user stop "${SERVICE_NAME}.service"
     fi
   fi
 
@@ -499,17 +440,17 @@ do_install() {
     fi
   done
 
-  if [[ "$NO_SYSTEMD" -eq 0 && "$(id -u)" -eq 0 ]]; then
-    chown -R "${RUN_USER}:${RUN_GROUP}" "${INSTALL_DIR}/auths" "${INSTALL_DIR}/data"
-    if [[ -L "${INSTALL_DIR}/.config" ]]; then
-      chown -h "${RUN_USER}:${RUN_GROUP}" "${INSTALL_DIR}/.config" || true
-    fi
+  if [[ "$NO_SYSTEMD" -eq 0 ]]; then
     local up
     up="$(unit_path)"
+    mkdir -p "$(dirname "$up")"
     render_service > "$up"
     chmod 0644 "$up"
-    systemctl daemon-reload
-    systemctl enable --now "${SERVICE_NAME}.service"
+    systemctl --user daemon-reload
+    if ! systemctl --user enable --now "${SERVICE_NAME}.service"; then
+      echo "错误：无法通过 systemctl --user 启动服务。请确认当前会话有用户级 systemd（如设置 XDG_RUNTIME_DIR=/run/user/$(id -u)）。" >&2
+      exit 1
+    fi
   fi
 
   local listen_hint="${LISTEN_ADDR:-127.0.0.1:7863}"
@@ -520,9 +461,10 @@ do_install() {
   echo ""
   echo "安装完成（版本：${RELEASE_TAG}，架构：linux/${ARCH}，目录：${INSTALL_DIR}）。"
   if [[ "$NO_SYSTEMD" -eq 0 ]]; then
-    echo "  查看服务状态：sudo systemctl status ${SERVICE_NAME}"
-    echo "  查看运行日志：sudo journalctl -u ${SERVICE_NAME} -f"
-    echo "  查看管理员密钥：sudo grep api_key ${INSTALL_DIR}/data/config.json"
+    echo "  查看服务状态：systemctl --user status ${SERVICE_NAME}"
+    echo "  查看运行日志：journalctl --user -u ${SERVICE_NAME} -f"
+    echo "  查看管理员密钥：grep api_key ${INSTALL_DIR}/data/config.json"
+    echo "  未登录时也保持运行（可选，可能需要管理员授权）：loginctl enable-linger $(id -un)"
   else
     echo "  手动启动示例：HOME=${INSTALL_DIR} ${INSTALL_DIR}/wb2api -config ${INSTALL_DIR}/data/config.json"
     echo "  首次启动后查看管理员密钥：grep api_key ${INSTALL_DIR}/data/config.json"
