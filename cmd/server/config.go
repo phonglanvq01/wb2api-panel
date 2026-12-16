@@ -31,8 +31,11 @@ type Config struct {
 	Listen     string `json:"listen"`                 // ":7863"
 	APIKey     string `json:"api_key"`                // 空 = 不鉴权
 	APIKeyHash string `json:"api_key_hash,omitempty"` // 可选：api_key 的 SHA-256（sha256:<hex> 或 64 位 hex），与 api_key 任一匹配即通过
-	AuthDir    string `json:"auth_dir"`               // ./auths
-	StateFile  string `json:"state_file"`             // ./data/state.json
+	// AgentAPIKey / AgentAPIKeyHash 只用于 /agent/* 代理运维接口的独立密钥；为空时 /agent/* 一律 403。
+	AgentAPIKey     string `json:"agent_api_key,omitempty"`
+	AgentAPIKeyHash string `json:"agent_api_key_hash,omitempty"`
+	AuthDir         string `json:"auth_dir"`   // ./auths
+	StateFile       string `json:"state_file"` // ./data/state.json
 
 	// DNSServers 出站解析只问这几台 DNS 服务器（IP 或 IP:端口，没写端口用 53），按顺序试；空 = 系统解析器。
 	// 用在没有 /etc/resolv.conf 的环境（Android、精简容器）。WB2A_DNS（逗号分隔）覆盖。需重启。
@@ -533,6 +536,12 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_API_KEY_HASH"); v != "" {
 		c.APIKeyHash = v
 	}
+	if v := os.Getenv("WB2A_AGENT_API_KEY"); v != "" {
+		c.AgentAPIKey = v
+	}
+	if v := os.Getenv("WB2A_AGENT_API_KEY_HASH"); v != "" {
+		c.AgentAPIKeyHash = v
+	}
 	if v := os.Getenv("WB2A_AUTH_DIR"); v != "" {
 		c.AuthDir = v
 	}
@@ -625,6 +634,13 @@ func (c *Config) normalize() error {
 			return fmt.Errorf("api_key_hash: must be 64 hex characters (optionally prefixed with sha256:)")
 		}
 		c.APIKeyHash = h
+	}
+	if c.AgentAPIKeyHash != "" {
+		h, ok := httpauth.NormalizeHash(c.AgentAPIKeyHash)
+		if !ok {
+			return fmt.Errorf("agent_api_key_hash: must be 64 hex characters (optionally prefixed with sha256:)")
+		}
+		c.AgentAPIKeyHash = h
 	}
 	if c.Panel.PackageDetailLimit <= 0 {
 		c.Panel.PackageDetailLimit = 5

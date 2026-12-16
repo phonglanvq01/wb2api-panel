@@ -3,8 +3,12 @@
 HTTP API for a local or remote agent to manage the WorkBuddy2API account pool
 and per-account egress proxies, modelled after the Accio Pool agent API.
 
-All `/agent/*` routes use the **admin API key** (`api_key` in `config.json`, or
-`api_key_hash`). The same key works for the panel and `/v1/*`.
+All `/agent/*` routes use a **dedicated agent API key** (`agent_api_key` in
+`config.json`, or `agent_api_key_hash`), independent from the admin `api_key`
+used by the panel and `/v1/*`. Like Accio's import API key, the agent key only
+grants access to `/agent/*`; the admin key is rejected there and the agent key
+cannot log into the panel. If neither `agent_api_key` nor `agent_api_key_hash`
+is set, `/agent/*` is disabled (every request returns `403`).
 
 ## Base URL & network access
 
@@ -14,29 +18,30 @@ expose it behind HTTPS (Nginx/Caddy/Cloudflare) when used over the internet.
 
 ```bash
 export POOL="http://127.0.0.1:7863"
-export KEY="<admin api_key>"
+export KEY="<agent_api_key>"
 curl -s "$POOL/agent/status" -H "x-api-key: $KEY"
 ```
 
 ## Authentication
 
-Send the admin key with either header:
+Send the agent key with either header:
 
 ```http
-x-api-key: <api_key>
+x-api-key: <agent_api_key>
 ```
 
 or
 
 ```http
-Authorization: Bearer <api_key>
+Authorization: Bearer <agent_api_key>
 ```
 
-- Missing/invalid key → `403 {"ok":false,"error":"invalid or missing api key"}`.
-- If both `api_key` and `api_key_hash` are empty, `/agent/*` is unauthenticated
-  (same behaviour as the panel). Set a key before exposing the server.
-- `api_key_hash` (`sha256:<hex>` or 64 hex chars) is accepted as well; the
-  plaintext key is never returned by this API.
+- Missing/invalid key → `403 {"ok":false,"error":"invalid or missing agent api key"}`.
+- Neither `agent_api_key` nor `agent_api_key_hash` set → `403 {"ok":false,"error":"agent api key not configured"}`.
+- `agent_api_key_hash` (`sha256:<hex>` or 64 hex chars) is accepted as well;
+  the plaintext key is never returned by this API.
+- Generate a key and hash:
+  `printf '%s' 'ak-...' | sha256sum | awk '{print "sha256:"$1}'`.
 
 ## Conventions
 

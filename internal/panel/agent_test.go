@@ -45,7 +45,7 @@ func agentDecode(t *testing.T, rec *httptest.ResponseRecorder) map[string]any {
 }
 
 func TestAgentAuthAndStatus(t *testing.T) {
-	p, _ := newPanelFor(t, Config{APIKey: "secret", Version: "v-test"})
+	p, _ := newPanelFor(t, Config{APIKey: "admin-secret", AgentAPIKey: "agent-secret", Version: "v-test"})
 	p.cfg.Pool.Add(&auth.Auth{UID: "u1", Nickname: "One"})
 	p.cfg.Pool.Add(&auth.Auth{UID: "u2", Nickname: "Two"})
 
@@ -56,10 +56,21 @@ func TestAgentAuthAndStatus(t *testing.T) {
 	if body := agentDecode(t, rec); body["ok"] != false {
 		t.Fatalf("no key body: %v", body)
 	}
+	// 管理员 api_key 不能访问 /agent/*，/agent 密钥也不能访问面板。
+	if rec := agentCall(t, p, http.MethodGet, "/agent/status", "", "x-api-key", "admin-secret"); rec.Code != http.StatusForbidden {
+		t.Fatalf("admin key on agent: HTTP %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	req := httptest.NewRequest(http.MethodGet, "/panel/api/overview", nil)
+	req.Header.Set("Authorization", "Bearer agent-secret")
+	p.ServeHTTP(rec, req)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("agent key on panel: HTTP %d", rec.Code)
+	}
 
 	for _, hdr := range [][]string{
-		{"x-api-key", "secret"},
-		{"Authorization", "Bearer secret"},
+		{"x-api-key", "agent-secret"},
+		{"Authorization", "Bearer agent-secret"},
 	} {
 		rec = agentCall(t, p, http.MethodGet, "/agent/status", "", hdr...)
 		if rec.Code != http.StatusOK {
@@ -78,18 +89,24 @@ func TestAgentAuthAndStatus(t *testing.T) {
 		}
 	}
 
-	// api_key_hash 也能鉴权。
-	p2, _ := newPanelFor(t, Config{APIKeyHash: httpauth.HashKey("secret")})
+	// agent_api_key_hash 也能鉴权。
+	p2, _ := newPanelFor(t, Config{AgentAPIKeyHash: httpauth.HashKey("agent-secret")})
 	if rec := agentCall(t, p2, http.MethodGet, "/agent/status", "", "x-api-key", "wrong"); rec.Code != http.StatusForbidden {
 		t.Fatalf("wrong key: HTTP %d", rec.Code)
 	}
-	if rec := agentCall(t, p2, http.MethodGet, "/agent/status", "", "x-api-key", "secret"); rec.Code != http.StatusOK {
+	if rec := agentCall(t, p2, http.MethodGet, "/agent/status", "", "x-api-key", "agent-secret"); rec.Code != http.StatusOK {
 		t.Fatalf("hash key: HTTP %d %s", rec.Code, rec.Body)
+	}
+
+	// 没配 agent 密钥时 /agent/* 停用。
+	p3, _ := newPanelFor(t, Config{APIKey: "admin-secret"})
+	if rec := agentCall(t, p3, http.MethodGet, "/agent/status", "", "x-api-key", "admin-secret"); rec.Code != http.StatusForbidden {
+		t.Fatalf("no agent key configured: HTTP %d", rec.Code)
 	}
 }
 
 func TestAgentAccountsListGetAndFilter(t *testing.T) {
-	p, _ := newPanelFor(t, Config{APIKey: "secret"})
+	p, _ := newPanelFor(t, Config{AgentAPIKey: "secret"})
 	a1 := taskTestAuth("u1", "One")
 	a2 := taskTestAuth("u2", "Two")
 	p.cfg.Pool.Add(a1)
@@ -146,7 +163,7 @@ func TestAgentAccountsListGetAndFilter(t *testing.T) {
 
 func TestAgentProxiesLifecycle(t *testing.T) {
 	reg, _ := newProxyReg(t)
-	p, _ := newPanelFor(t, Config{APIKey: "secret", Proxies: reg})
+	p, _ := newPanelFor(t, Config{AgentAPIKey: "secret", Proxies: reg})
 	poolID := proxyPool(t, reg, proxies.PoolInput{Name: "cn"})
 	proxyAcct(t, p, "u1", "cn")
 
@@ -236,14 +253,14 @@ func TestAgentProxiesLifecycle(t *testing.T) {
 	}
 
 	// 没装代理池时返回 501。
-	pNoProxy, _ := newPanelFor(t, Config{APIKey: "secret"})
+	pNoProxy, _ := newPanelFor(t, Config{AgentAPIKey: "secret"})
 	if rec := agentCall(t, pNoProxy, http.MethodGet, "/agent/proxies", "", "x-api-key", "secret"); rec.Code != http.StatusNotImplemented {
 		t.Fatalf("no registry: HTTP %d", rec.Code)
 	}
 }
 
 func TestAgentAccountsImport(t *testing.T) {
-	p, up := newPanelFor(t, Config{APIKey: "secret"})
+	p, up := newPanelFor(t, Config{AgentAPIKey: "secret"})
 	up.on(http.MethodPost, autoBillingHost, "/v2/billing/meter/daily-checkin", "", autoOK(autoEnvelope("{}")))
 	up.on(http.MethodPost, autoBillingHost, upstreamtest.FreePath, "", autoOK(loginResourceBody(10, 10)))
 	body := `{"accounts":[{"uid":"u9","nickname":"Nine","access_token":"at","refresh_token":"rt","expires_at":1900000000,"domain":"copilot.tencent.com"}]}`
@@ -264,7 +281,7 @@ func TestAgentAccountsImport(t *testing.T) {
 }
 
 func TestAgentCheckQuotaAndLiveness(t *testing.T) {
-	p, up := newPanelFor(t, Config{APIKey: "secret", Pool: pool.New("")})
+	p, up := newPanelFor(t, Config{AgentAPIKey: "secret", Pool: pool.New("")})
 	p.cfg.Pool.Add(taskTestAuth("u1", "One"))
 	up.on(http.MethodPost, autoBillingHost, upstreamtest.FreePath, "", autoOK(loginResourceBody(55, 100)))
 

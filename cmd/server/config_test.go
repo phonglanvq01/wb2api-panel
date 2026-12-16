@@ -1173,3 +1173,27 @@ func TestAPIKeyHashNormalizeAndValidate(t *testing.T) {
 		t.Fatal("invalid api_key_hash should fail")
 	}
 }
+
+func TestAgentAPIKeyNormalizeAndValidate(t *testing.T) {
+	h := strings.Repeat("b", 64)
+	c, err := ParseConfig([]byte(`{"agent_api_key":"ak","agent_api_key_hash":"SHA256:` + strings.ToUpper(h) + `"}`))
+	if err != nil {
+		t.Fatalf("ParseConfig agent hash: %v", err)
+	}
+	if c.AgentAPIKey != "ak" || c.AgentAPIKeyHash != h {
+		t.Fatalf("AgentAPIKey=%q AgentAPIKeyHash=%q, want ak / %q", c.AgentAPIKey, c.AgentAPIKeyHash, h)
+	}
+	if _, err := ParseConfig([]byte(`{"agent_api_key_hash":"bogus"}`)); err == nil {
+		t.Fatal("invalid agent_api_key_hash should fail")
+	}
+	t.Setenv("WB2A_AGENT_API_KEY", "env-key")
+	t.Setenv("WB2A_AGENT_API_KEY_HASH", "sha256:"+h)
+	c = Default()
+	applyEnv(c)
+	if err := c.normalize(); err != nil {
+		t.Fatalf("normalize env: %v", err)
+	}
+	if c.AgentAPIKey != "env-key" || c.AgentAPIKeyHash != h {
+		t.Fatalf("env overrides: %q / %q", c.AgentAPIKey, c.AgentAPIKeyHash)
+	}
+}

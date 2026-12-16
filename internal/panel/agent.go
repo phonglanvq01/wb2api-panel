@@ -3,7 +3,8 @@
 // 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 // agent.go /agent/* 代理运维接口（供外部 agent 管理账号池与代理）。
-// 鉴权与面板同口径：管理员 api_key 或 api_key_hash，支持 Authorization: Bearer 与 x-api-key；
+// 鉴权使用独立密钥 agent_api_key（或 agent_api_key_hash），与管理员 api_key 分开；
+// 支持 Authorization: Bearer 与 x-api-key；密钥未配置时 /agent/* 一律 403。
 // 响应统一带 ok，代理地址打码，账号不返回 token。
 
 package panel
@@ -61,13 +62,18 @@ func (p *Panel) agentRoutes() {
 	m.HandleFunc("POST /agent/pools/{id}/rebalance", p.agentAuth(p.agentPoolRebalance))
 }
 
-// agentAuth 鉴权：Authorization: Bearer 或 x-api-key，明文 api_key 与 api_key_hash 任一匹配即通过。
-// 密钥未设置时与面板一样放行。
+// agentAuth 鉴权：Authorization: Bearer 或 x-api-key，只认独立的 agent_api_key / agent_api_key_hash。
+// 两者都未配置时 /agent/* 停用（403），管理员 api_key 不能访问这里。
 func (p *Panel) agentAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
+		key, hash := p.agentAPIKey(), p.agentAPIKeyHash()
+		if key == "" && hash == "" {
+			writeErr(w, http.StatusForbidden, "agent api key not configured")
+			return
+		}
 		tok := httpauth.Token(r, true)
-		if !httpauth.VerifyTokenAny(tok, p.apiKey(), p.apiKeyHash()) {
-			writeErr(w, http.StatusForbidden, "invalid or missing api key")
+		if !httpauth.VerifyTokenAny(tok, key, hash) {
+			writeErr(w, http.StatusForbidden, "invalid or missing agent api key")
 			return
 		}
 		next(w, r)
