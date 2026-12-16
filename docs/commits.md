@@ -62,6 +62,7 @@ feat(chat): 国内版对话入口出错时切备用入口
 | `net` | 出站公共层：域名、框架请求头、UA、压缩、HTTPDNS、网页登录态 |
 | `panel` | Web 管理面板（`web/` 与面板接口） |
 | `server` | 入站服务：路由、鉴权、停机、请求日志与指标 |
+| `agent` | 供外部 agent 调用的 `/agent/*` 运维接口与 `internal/i18n` 响应翻译 |
 | `config` | 配置项、默认值、环境变量 |
 | `docker` | 镜像与 Compose |
 | `release` | 版本号、更新日志、发版流程、一键更新 |

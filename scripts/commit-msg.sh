@@ -22,7 +22,7 @@ if [[ ${#probe} -ne 1 ]]; then
 fi
 
 types="feat fix refactor perf test docs build ci chore revert"
-scopes="chat models auth login credit tasks pool session net panel server config docker release upstream repo"
+scopes="chat models auth login credit tasks pool session net panel server agent config docker release upstream repo"
 max_title=50
 local_mode=1
 
