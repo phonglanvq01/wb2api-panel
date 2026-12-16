@@ -4,6 +4,7 @@
 
 - `api_key` 非空时，首次打开需要输入一次密钥（浏览器会记住）；为空则直接进入。面板只认 `api_key`，客户端密钥登不了面板。输错后可直接修改并重试，无需刷新页面；网络或服务错误单独显示原因，也可用同一密钥重试。
 - 支持明暗主题（首次跟随系统）、桌面端可折叠分组侧栏（`⌘B` / `Ctrl+B` 切换精简图标栏并记住偏好）、全局命令面板（`⌘K` / `Ctrl+K` 快速跳转页面或执行常用操作），以及手机端自适应（导航收进抽屉，表格换成卡片）。动效遵循系统「减少动态效果」偏好。
+- **English UI fork:** the header has a language switch (`EN` / `中文`). Browsers whose language starts with `zh` start in Chinese; other browsers start in English. The choice is stored in `localStorage` (`wb2api.lang`). UI copy is translated by a build-time Vite transform (`web/i18n-plugin.mjs`) plus the dictionary in `web/src/lib/i18n-dict.ts`; runtime logs and upstream error messages returned by the gateway stay as-is.
 
 <p align="center"><img src="images/hero-light.webp" alt="账号池" width="860"></p>
 

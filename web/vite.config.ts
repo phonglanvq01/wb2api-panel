@@ -5,13 +5,14 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
 import tailwindcss from '@tailwindcss/vite'
+import { i18nPlugin } from './i18n-plugin.mjs'
 
 // 构建输出到 Go 的嵌入目录（internal/panel/dist），go build 时经 go:embed 打进二进制。
 // dist 不进版本库（只有 .gitkeep，emptyOutDir 会清掉它，postbuild 再补回来）；
 // Docker 镜像与 CI 发布的二进制会先构建前端，本地要先 npm run build 再 go build。
 export default defineConfig({
   base: '/panel/',
-  plugins: [react(), tailwindcss()],
+  plugins: [i18nPlugin(), react(), tailwindcss()],
   build: {
     outDir: '../internal/panel/dist',
     emptyOutDir: true,

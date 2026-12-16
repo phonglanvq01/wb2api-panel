@@ -6,6 +6,7 @@
 // 条款原文在仓库的 LICENSE、NOTICE。
 
 export const REPO_URL = 'https://github.com/yreidev/workbuddy2api-panel'
+export const FORK_URL = 'https://github.com/phonglanvq01/workbuddy2api-panel'
 export const LICENSE_URL = REPO_URL + '/blob/main/LICENSE'
 export const NOTICE_URL = REPO_URL + '/blob/main/NOTICE'
 export const UPSTREAMS = [

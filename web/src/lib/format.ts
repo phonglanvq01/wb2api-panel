@@ -3,6 +3,7 @@
 // 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 // 展示用的格式化函数（从旧版 app.js 平移，口径不变）。
+import { currentLang } from './i18n'
 
 /** Go 的 time.Time 零值（0001-01-01…）或空串都算「没有这个时间」 */
 export function isZeroTime(iso?: string | null): boolean {
@@ -21,25 +22,27 @@ export function ago(iso?: string | null, now = Date.now()): string {
   if (t == null) return '—'
   const s = (now - t) / 1000
   if (s < 0) return '刚刚'
-  if (s < 60) return Math.floor(s) + ' 秒前'
-  if (s < 3600) return Math.floor(s / 60) + ' 分钟前'
-  if (s < 86400) return Math.floor(s / 3600) + ' 小时前'
-  return Math.floor(s / 86400) + ' 天前'
+  if (s < 60) return `${Math.floor(s)} 秒前`
+  if (s < 3600) return `${Math.floor(s / 60)} 分钟前`
+  if (s < 86400) return `${Math.floor(s / 3600)} 小时前`
+  return `${Math.floor(s / 86400)} 天前`
 }
 
 /** 秒数 → 「1时05分」「3分07秒」「12秒」 */
 export function dur(sec: number): string {
   sec = Math.max(0, Math.round(sec))
   const h = Math.floor(sec / 3600), m = Math.floor((sec % 3600) / 60), s = sec % 60
-  if (h) return h + '时' + String(m).padStart(2, '0') + '分'
-  if (m) return m + '分' + String(s).padStart(2, '0') + '秒'
-  return s + '秒'
+  if (h) return `${h}时${String(m).padStart(2, '0')}分`
+  if (m) return `${m}分${String(s).padStart(2, '0')}秒`
+  return `${s}秒`
 }
 
 export function uptime(sec: number): string {
   const up = Math.floor(sec)
-  return '运行 ' + (up >= 86400 ? Math.floor(up / 86400) + ' 天 ' : '') +
-    Math.floor((up % 86400) / 3600) + ' 时 ' + Math.floor((up % 3600) / 60) + ' 分'
+  const d = Math.floor(up / 86400)
+  const h = Math.floor((up % 86400) / 3600)
+  const m = Math.floor((up % 3600) / 60)
+  return d ? `运行 ${d} 天 ${h} 时 ${m} 分` : `运行 ${h} 时 ${m} 分`
 }
 
 /** 账号用量里的 token 数：999 → 999，1234 → 1.2k，999999 → 1m（四舍五入后自动升级单位） */
@@ -102,7 +105,7 @@ export function fmtK(n?: number | null): string {
 /** 本地时间 yyyy/MM/dd HH:mm:ss */
 export function dateTime(ms: number | null | undefined): string {
   if (ms == null) return '—'
-  return new Date(ms).toLocaleString('zh-CN', {
+  return new Date(ms).toLocaleString(currentLang() === 'zh' ? 'zh-CN' : 'en-US', {
     hour12: false, year: 'numeric', month: '2-digit', day: '2-digit',
     hour: '2-digit', minute: '2-digit', second: '2-digit',
   })
@@ -113,10 +116,10 @@ export function until(ms: number, now = Date.now()): string {
   const diff = ms - now
   if (diff <= 0) return '已到期'
   const m = Math.ceil(diff / 60000)
-  if (m < 60) return m + ' 分钟后'
+  if (m < 60) return `${m} 分钟后`
   const h = Math.ceil(diff / 3600000)
-  if (h < 24) return h + ' 小时后'
-  return Math.ceil(diff / 86400000) + ' 天后'
+  if (h < 24) return `${h} 小时后`
+  return `${Math.ceil(diff / 86400000)} 天后`
 }
 
 /** 本地时间 yyyy-MM-dd HH:mm（与旧版面板的限流解封时间同格式） */
@@ -130,7 +133,7 @@ export function fmtLocalDateTime(ms: number): string {
 export function dayClock(iso?: string | null, now = new Date()): string {
   if (!iso) return ''
   const d = new Date(iso)
-  const t = d.toLocaleTimeString('zh-CN', { hour12: false })
+  const t = d.toLocaleTimeString(currentLang() === 'zh' ? 'zh-CN' : 'en-US', { hour12: false })
   return d.toDateString() === now.toDateString() ? t : d.getMonth() + 1 + '-' + String(d.getDate()).padStart(2, '0') + ' ' + t
 }
 

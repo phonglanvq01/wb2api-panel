@@ -1,8 +1,12 @@
 <div align="center">
 
+> **English UI fork (unofficial).** This is a modified fork of [yreidev/workbuddy2api-panel](https://github.com/yreidev/workbuddy2api-panel) that adds an English interface. It is based on / contains code from workbuddy2api-panel and is not the original project, an official release, or endorsed by the upstream authors. Licensed under AGPL-3.0-only; see [LICENSE](LICENSE) and [NOTICE](NOTICE).
+
 <img src="https://raw.githubusercontent.com/DGZSbot/ai-icon/refs/heads/main/WorkBuddy.png" alt="WorkBuddy2API" width="112">
 
 # WorkBuddy2API Panel
+
+**English UI fork:** switch between English and Chinese with the language button in the panel header (English is selected automatically unless the browser language is Chinese). Everything below is the upstream README.
 
 **把腾讯 WorkBuddy 账号变成 OpenAI 兼容 API，Claude Code、Codex 直接接入，出站请求照官方客户端逐项对齐**
 

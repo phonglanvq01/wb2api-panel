@@ -9,9 +9,11 @@ import { RouterProvider } from '@tanstack/react-router'
 import { domMax, LazyMotion, MotionConfig } from 'motion/react'
 import './index.css'
 import { printConsoleNotice } from './lib/notice'
+import { initI18n } from './lib/i18n'
 import { queryClient } from './lib/queries'
 import { router } from './router'
 
+initI18n()
 printConsoleNotice()
 
 // 发了新版本后，旧标签页去加载已经不存在的分包会失败：刷新一下拿到新版本

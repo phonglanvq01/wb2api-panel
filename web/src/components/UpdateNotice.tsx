@@ -19,7 +19,7 @@ import {
   DISMISSED_UPDATE_KEY, SEEN_VERSION_KEY, dockerImageTag, inlineParts, isPrerelease, pickNotice, readStored, restartOutcome, shouldRecordSeen, updateBusy, updateProgress, writeStored,
   type NoticeMode, type PendingRestart, type UpdateStep,
 } from '../lib/update'
-import { LICENSE_URL, NOTICE_URL, REPO_URL, UPSTREAMS } from '../lib/notice'
+import { FORK_URL, LICENSE_URL, NOTICE_URL, REPO_URL, UPSTREAMS } from '../lib/notice'
 import type { Release, SelfUpdatePhase, SelfUpdateStatus, UpdateChannel, VersionResp } from '../lib/types'
 import { BusyButton } from './Feedback'
 import { useConfirm } from './useConfirm'
@@ -390,6 +390,8 @@ function AboutModal({ open, onClose, data, onShowUpdate, onRollback }: {
         </dd>
         <dt className="text-muted">源码</dt>
         <dd><ExtLink href={REPO_URL}>yreidev/workbuddy2api-panel</ExtLink></dd>
+        <dt className="text-muted">修改版</dt>
+        <dd><ExtLink href={FORK_URL}>phonglanvq01/workbuddy2api-panel (English UI fork)</ExtLink></dd>
       </dl>
       <p className="mt-4 text-xs text-muted">
         © 2026 yreidev 与贡献者，基于 {UPSTREAMS.map((u, i) => (

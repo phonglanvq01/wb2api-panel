@@ -19,6 +19,7 @@ import { uptime } from '../lib/format'
 import { toastError, useNow, useStoredChoice } from '../lib/hooks'
 import { isExternalHref } from '../lib/links'
 import { hasOpenDialog, isEditableTarget, matchesModShortcut, PAGE_TRANSITION, SPRING_SNAPPY } from '../lib/motion'
+import { currentLang, toggleLang } from '../lib/i18n'
 import { NAV_GROUPS } from '../lib/nav'
 import { qk, useHasProviderData, useOverview, useProviders } from '../lib/queries'
 import { AddAccountModal } from './AddAccountModal'
@@ -146,6 +147,7 @@ export function Shell() {
                   <Magnifier />
                 </Button>
               )}
+              <LanguageSwitch />
               <ThemeSwitch isDark={isDark} onToggle={toggleTheme} />
               {/* 账号池专属主操作仅在账号池页高亮；其余页面桌面端弱化为次级入口，移动端不展示无语境跨页裸图标（可通过命令面板直达） */}
               {canRefreshBalance && isAccountsPage && (
@@ -375,6 +377,18 @@ function Sidebar({ collapsed, layoutPrefix, onNavigate, onClose, onShow }: {
         </div>
       )}
     </>
+  )
+}
+
+function LanguageSwitch() {
+  const label = currentLang() === 'en' ? '中文' : 'EN'
+  return (
+    <Tooltip delay={0}>
+      <Button size="sm" variant="ghost" aria-label="切换语言" onPress={toggleLang} className="min-w-9 px-2 text-xs font-semibold">
+        {label}
+      </Button>
+      <Tooltip.Content><p>切换语言</p></Tooltip.Content>
+    </Tooltip>
   )
 }
 
