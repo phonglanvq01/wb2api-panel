@@ -622,13 +622,18 @@ func TestSoftCooldownDefaultDirect(t *testing.T) {
 	}
 }
 
-// TestNewHandlerPanelMux 配置了面板时挂 /panel/ 前缀。
+// TestNewHandlerPanelMux 配置了面板时挂 /panel/ 前缀，根路径跳转到面板。
 func TestNewHandlerPanelMux(t *testing.T) {
 	h := NewHandler(Config{Pool: testPoolWith(), Panel: http.NotFoundHandler()})
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest("GET", "/panel/missing", nil))
 	if rec.Code != http.StatusNotFound {
 		t.Errorf("面板路由未挂载: %d", rec.Code)
+	}
+	rec = httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/", nil))
+	if rec.Code != http.StatusFound || rec.Header().Get("Location") != "/panel/" {
+		t.Errorf("根路径未跳转到面板: %d %q", rec.Code, rec.Header().Get("Location"))
 	}
 }
 

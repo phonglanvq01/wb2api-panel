@@ -181,6 +181,9 @@ func NewHandler(cfg Config) *Handler {
 	h.mux.HandleFunc("GET /readyz", h.readyz)
 	if cfg.Panel != nil {
 		h.mux.Handle("/panel/", cfg.Panel) // /panel → /panel/ 由 ServeMux 自动重定向
+		h.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
+			http.Redirect(w, r, "/panel/", http.StatusFound)
+		})
 	}
 	return h
 }
