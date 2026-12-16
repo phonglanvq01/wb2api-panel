@@ -97,26 +97,32 @@ func EqualHash(key, hash string) bool {
 	return subtle.ConstantTimeCompare([]byte(HashKey(key)), []byte(h)) == 1
 }
 
+// VerifyTokenAny 校验明文 token：key 或 hash 任一匹配即通过；两者都为空表示未启用鉴权。
+func VerifyTokenAny(tok, key, hash string) bool {
+	if key == "" && hash == "" {
+		return true
+	}
+	ok := false
+	if key != "" {
+		ok = subtle.ConstantTimeCompare(digest(tok), digest(key)) == 1
+	}
+	if !ok && hash != "" {
+		if h, valid := NormalizeHash(hash); valid {
+			ok = subtle.ConstantTimeCompare([]byte(HashKey(tok)), []byte(h)) == 1
+		}
+	}
+	return ok
+}
+
 // VerifyBearerAny 校验 Bearer 头：key 或 hash 任一匹配即通过；两者都为空表示未启用鉴权。
 func VerifyBearerAny(r *http.Request, key, hash string) bool {
 	if key == "" && hash == "" {
 		return true
 	}
 	authz := r.Header.Get("Authorization")
-	tok := ""
-	hasBearer := strings.HasPrefix(authz, bearerPrefix)
-	if hasBearer {
-		tok = authz[len(bearerPrefix):]
+	if !strings.HasPrefix(authz, bearerPrefix) {
+		VerifyTokenAny("", key, hash)
+		return false
 	}
-	ok := false
-	if key != "" {
-		ok = subtle.ConstantTimeCompare(digest(tok), digest(key)) == 1 && hasBearer
-	}
-	if !ok && hash != "" {
-		h, valid := NormalizeHash(hash)
-		if valid && hasBearer {
-			ok = subtle.ConstantTimeCompare([]byte(HashKey(tok)), []byte(h)) == 1
-		}
-	}
-	return ok
+	return VerifyTokenAny(authz[len(bearerPrefix):], key, hash)
 }

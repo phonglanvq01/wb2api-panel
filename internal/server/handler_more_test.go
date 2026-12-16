@@ -637,6 +637,19 @@ func TestNewHandlerPanelMux(t *testing.T) {
 	}
 }
 
+// TestNewHandlerAgentMux 配置了 Agent handler 时挂 /agent/ 前缀。
+func TestNewHandlerAgentMux(t *testing.T) {
+	h := NewHandler(Config{
+		Pool:  testPoolWith(),
+		Agent: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) { w.WriteHeader(http.StatusNoContent) }),
+	})
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest("GET", "/agent/status", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Errorf("agent 路由未挂载: %d", rec.Code)
+	}
+}
+
 // TestStatusStickyCount /status 透出粘性会话数。
 func TestStatusStickyCount(t *testing.T) {
 	h := NewHandler(Config{

@@ -1,0 +1,277 @@
+# Agent Management API
+
+HTTP API for a local or remote agent to manage the WorkBuddy2API account pool
+and per-account egress proxies, modelled after the Accio Pool agent API.
+
+All `/agent/*` routes use the **admin API key** (`api_key` in `config.json`, or
+`api_key_hash`). The same key works for the panel and `/v1/*`.
+
+## Base URL & network access
+
+The API is served by the same HTTP server as the gateway and panel (default
+`:7863`). The server listens on all interfaces unless `listen` is changed, so
+expose it behind HTTPS (Nginx/Caddy/Cloudflare) when used over the internet.
+
+```bash
+export POOL="http://127.0.0.1:7863"
+export KEY="<admin api_key>"
+curl -s "$POOL/agent/status" -H "x-api-key: $KEY"
+```
+
+## Authentication
+
+Send the admin key with either header:
+
+```http
+x-api-key: <api_key>
+```
+
+or
+
+```http
+Authorization: Bearer <api_key>
+```
+
+- Missing/invalid key → `403 {"ok":false,"error":"invalid or missing api key"}`.
+- If both `api_key` and `api_key_hash` are empty, `/agent/*` is unauthenticated
+  (same behaviour as the panel). Set a key before exposing the server.
+- `api_key_hash` (`sha256:<hex>` or 64 hex chars) is accepted as well; the
+  plaintext key is never returned by this API.
+
+## Conventions
+
+- Request/response bodies are JSON (`Content-Type: application/json`).
+- Success responses include `"ok": true`; errors are
+  `{"ok": false, "error": "..."}` with an HTTP 4xx/5xx status.
+- Account references (`{uid}`) are WorkBuddy account UIDs (URL-encoded).
+- Proxy references are proxy IDs or proxy names; pool references are pool IDs
+  or pool names.
+- Proxy passwords are masked (`http://user:***@host:8080`); account rows never
+  include `access_token` / `refresh_token`.
+- Account `status` values: `healthy`, `cooling`, `disabled`, `paused`,
+  `proxy_blocked`.
+- Account fields include `uid`, `nickname`, `note`, `realm`, `enterprise`,
+  `status`, `healthy`, `enabled`, `cooling`, `cool_remaining_sec`,
+  `disabled`, `disabled_reason`, `paused`, `proxy_blocked`, `credits`,
+  `credits_total`, `credits_expiring`, `credits_earliest_expiry`,
+  `credits_earliest_remaining`, `priority`, `groups`, `blocked_models`,
+  `rate_limited_models`, `success_count`, `err_total`, `in_flight`,
+  `last_success`, `last_err`, `last_liveness`, `has_proxy`, `proxy`.
+
+## Quick start
+
+```bash
+# 1. Check server + pool state
+curl -s "$POOL/agent/status" -H "x-api-key: $KEY"
+
+# 2. Create a proxy pool (if none exists) and add a proxy
+curl -s -X POST "$POOL/agent/pools" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{"name":"cn","max_per_proxy":5,"default_cn":true}'
+
+curl -s -X POST "$POOL/agent/proxies" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{"url":"http://user:pass@1.2.3.4:8080","name":"hk1","pool":"cn"}'
+
+# 3. List proxies (masked URLs, get the proxy id)
+curl -s "$POOL/agent/proxies" -H "x-api-key: $KEY"
+
+# 4. List accounts and inspect one
+curl -s "$POOL/agent/accounts?limit=100" -H "x-api-key: $KEY"
+curl -s "$POOL/agent/accounts/<uid>" -H "x-api-key: $KEY"
+
+# 5. Pin an account to a proxy or a pool
+curl -s -X POST "$POOL/agent/accounts/<uid>/proxy" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{"proxy_id":"<proxy id>"}'
+
+# 6. Check balance and run a liveness chat test
+curl -s -X POST "$POOL/agent/accounts/<uid>/check" -H "x-api-key: $KEY"
+curl -s -X POST "$POOL/agent/accounts/<uid>/liveness" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" -d '{}'
+```
+
+## Status
+
+### `GET /agent/status`
+
+```json
+{
+  "ok": true,
+  "version": "1.16.0-beta.14",
+  "uptime_sec": 123,
+  "auth_required": true,
+  "accounts": {
+    "total": 10, "healthy": 8, "cooling": 1, "disabled": 1,
+    "paused": 0, "proxy_blocked": 0, "in_flight_full": 0,
+    "sticky_sessions": 2
+  },
+  "proxies": {
+    "pools": 2, "proxies": 5, "healthy_proxies": 4,
+    "require_bound": false,
+    "warnings": { "down": 1, "expired": 0, "expiring": 0, "waiting": 0, "blocked": 0 }
+  }
+}
+```
+
+`proxies` is `null` when no proxy pool is configured.
+
+## Accounts
+
+### `GET /agent/accounts`
+
+Query parameters:
+
+| param | default | description |
+| --- | --- | --- |
+| `page` | `1` | Page number |
+| `limit` | `100` | Page size (max 1000) |
+| `q` | – | Search UID, nickname or note (case-insensitive substring) |
+| `filter` | – | Comma-separated filters (OR): `enabled`, `disabled`, `healthy`, `cooling`, `paused`, `proxy_blocked`, `error` |
+| `sort` | `uid` | `uid`, `nickname`, `credits`, `credits_total`, `success_count`, `err_total`, `priority`, `last_success`, `last_err` |
+| `order` | `asc` | `asc` or `desc` |
+
+Response: `{"ok":true,"rows":[account...],"total":42,"page":1,"limit":100}`.
+
+### `GET /agent/accounts/{uid}`
+
+One account plus its stored quota summary.
+
+```json
+{
+  "ok": true,
+  "account": { "uid": "u1", "status": "healthy", "credits": 55, "...": "..." },
+  "quota": {
+    "credits": 55, "credits_total": 100,
+    "credits_expiring": 10, "credits_earliest_expiry": "2026-12-20T00:00:00Z"
+  }
+}
+```
+
+### `GET /agent/accounts/{uid}/quota`
+
+Live balance refresh (calls the upstream resource endpoint and writes the
+result back into the pool). Returns `alive`, `account`, `quota`. Upstream
+failure returns `502`.
+
+### `POST /agent/accounts/{uid}/check`
+
+Refreshes the balance (does not spend credits). Optional body:
+
+| field | type | description |
+| --- | --- | --- |
+| `liveness` | boolean | Also run a real liveness chat test (may spend a few credits) |
+| `model` | string | Model for the liveness test; omitted = cheapest available |
+
+Response is HTTP 200 with `ok: true`, `alive: true/false`, optional `error`,
+`account`, `quota`, and (when `liveness: true`) `liveness` + `reply`.
+
+### `POST /agent/accounts/check`
+
+Batch check. Body accepts `uids` (or `ids`), or `{"all": true}` for every
+account, plus optional `liveness` and `model`. Runs up to 3 checks concurrently.
+
+```json
+{
+  "ok": true,
+  "results": [
+    { "ok": true, "uid": "u1", "alive": true, "account": {}, "quota": {} },
+    { "ok": false, "uid": "missing", "error": "account not found" }
+  ]
+}
+```
+
+### `POST /agent/accounts/{uid}/liveness`
+
+Real liveness chat test (same as the panel's 测活 button). Optional body
+`{"model":"..."}`. Returns `{"ok":true,"result":{...},"reply":"...","account":{...}}`.
+Requires the scheduler; returns `501` when unavailable.
+
+### `POST /agent/accounts/import`
+
+Import credentials as JSON (gateway export format or cockpit tools format).
+Body can be a single object, an array, or `{"accounts":[...],"proxy_pool":"..."}`.
+`proxy_pool` can also be passed as a query parameter; omit or use `"-"` for no
+proxy binding. Same rules and response as the panel import endpoint.
+
+## Proxies
+
+### `GET /agent/proxies`
+
+Returns `settings`, `pools`, `proxies` (masked URLs, health, bound accounts),
+`default_exit` and `warnings`. `501` if no proxy pool is configured.
+
+### `POST /agent/proxies`
+
+Add one or more proxies. Body fields:
+
+| field | type | description |
+| --- | --- | --- |
+| `url` | string | Proxy URL (alias: `proxy`) |
+| `name` | string | Optional display name |
+| `pool` | string | Pool ID or name; optional when exactly one pool exists |
+| `scheme` | string | Default scheme for lines without one (`http` / `socks5`) |
+| `expires_at` | string | Optional RFC 3339 expiry time |
+| `text` | string | Batch import text, one proxy per line (overrides `url`) |
+
+Response: `{"ok":true,"added":["id"],"id":"id","url":"http://user:***@host:8080","lines":[...],"existing":false}`.
+Duplicates are skipped; `existing` is `true` when nothing was added.
+
+### `POST /agent/proxies/assign`
+
+Bind accounts to a pool or a specific proxy. Body:
+`{"pool":"cn","uids":["u1"]}` or `{"proxy_id":"<id>","uids":["u1"]}`.
+Omit `uids` to bind every account that currently has no proxy binding.
+Returns `{"ok":true,"assigned":N,"skipped":N,"results":[...]}`.
+
+### `POST /agent/proxies/rebalance`
+
+Re-distribute accounts in a pool (changes egress IPs). Body `{"pool":"cn"}`.
+Returns `{"ok":true,"moved":N}`.
+
+### `POST /agent/proxies/{id}/accounts`
+
+Pin accounts to one proxy. Body `{"uids":["u1"]}`. Returns per-account
+`results`; accounts already at the proxy capacity report an `error` item.
+
+### `POST /agent/proxies/{id}/test`
+
+Test connectivity and exit IP (up to 40 seconds). Returns the refreshed proxy
+view.
+
+### `DELETE /agent/proxies/{id}`
+
+Delete a proxy. Accounts bound to it are re-assigned inside the same pool, or
+wait if no slot is free. Returns `{"ok":true,"deleted":1}`.
+
+## Pools
+
+### `GET /agent/pools`
+
+Returns pool summaries and proxy settings.
+
+### `POST /agent/pools`
+
+Create a pool. Fields: `name`, `max_per_proxy`, `default_cn`,
+`default_global`, `adopt_unbound`. Returns `{"ok":true,"id":"..."}`.
+
+### `POST /agent/pools/{id}/rebalance`
+
+Same as `POST /agent/proxies/rebalance` for a pool ID or name.
+
+## Account proxy detach
+
+`DELETE /agent/accounts/{uid}/proxy` unbinds the account from its proxy/pool.
+`POST /agent/accounts/{uid}/proxy` with `{"unbind":true}` does the same.
+
+## Errors
+
+| status | meaning |
+| --- | --- |
+| `400` | Bad input (invalid JSON, missing fields, unknown pool/proxy when required) |
+| `403` | Missing/invalid API key |
+| `404` | Account, proxy or pool not found |
+| `409` | Conflict (e.g. pool delete with proxies still in it) |
+| `422` | Liveness could not be started (e.g. no model available) |
+| `501` | Feature unavailable (no proxy pool / scheduler) |
+| `502` | Upstream error while refreshing quota |

@@ -63,6 +63,9 @@ type Config struct {
 	// Panel 管理面板 handler（可选；nil = 不挂载）。挂载在 /panel/ 前缀下，
 	// 面板自带 Bearer 鉴权（同一 api_key）与内嵌静态资源，主路由只做转发。
 	Panel http.Handler
+	// Agent 代理运维接口 handler（可选；nil = 不挂载）。挂载在 /agent/ 前缀下，
+	// 鉴权与面板相同，供外部 agent 管理账号池与代理。
+	Agent http.Handler
 
 	// Live 运行期可变配置（面板在线改 api_key / soft_rate / 脱敏开关时立即生效）。
 	// nil 时回退静态字段（测试与裸用场景）。
@@ -184,6 +187,9 @@ func NewHandler(cfg Config) *Handler {
 		h.mux.HandleFunc("GET /{$}", func(w http.ResponseWriter, r *http.Request) {
 			http.Redirect(w, r, "/panel/", http.StatusFound)
 		})
+	}
+	if cfg.Agent != nil {
+		h.mux.Handle("/agent/", cfg.Agent)
 	}
 	return h
 }

@@ -506,6 +506,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		RedisMode:    redisMode,
 		SoftCooldown: cfg.SoftRateDur,
 		Panel:        pn,
+		Agent:        pn.AgentHandler(),
 		Live:         live,
 		Usage:        rec,
 		RequestLog:   requestLog,

@@ -75,20 +75,33 @@ func (p *Panel) importAccounts(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 
+	pool := r.FormValue("proxy_pool")
+	resp, status, msg := p.importAccountsRaw(raw, pool)
+	if msg != "" {
+		writeErr(w, status, msg)
+		return
+	}
+	writeJSON(w, status, resp)
+}
+
+// importAccountsRaw 把 JSON 文本里的凭证逐项导入（面板上传与 /agent/accounts/import 共用）。
+// 出错时返回 HTTP 状态码与错误信息；成功时 status=200、msg 为空、resp 为汇总。
+func (p *Panel) importAccountsRaw(raw []byte, pool string) (map[string]any, int, string) {
 	items, err := splitImportItems(raw)
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
-		return
+		return nil, http.StatusBadRequest, "invalid json: " + err.Error()
 	}
 	if len(items) == 0 {
-		writeErr(w, http.StatusBadRequest, "empty accounts array")
-		return
+		return nil, http.StatusBadRequest, "empty accounts array"
 	}
 
-	pool := strings.TrimSpace(r.FormValue("proxy_pool"))
-	if p.cfg.Proxies != nil && pool != "" && pool != proxies.NoPool && p.cfg.Proxies.PoolByName(pool) != pool {
-		writeErr(w, http.StatusNotFound, "代理池不存在："+pool)
-		return
+	pool = strings.TrimSpace(pool)
+	if p.cfg.Proxies != nil && pool != "" && pool != proxies.NoPool {
+		id := p.cfg.Proxies.PoolByName(pool)
+		if id == "" {
+			return nil, http.StatusNotFound, "代理池不存在：" + pool
+		}
+		pool = id
 	}
 	var imported, skipped int
 	var errs, notes []string
@@ -167,14 +180,14 @@ func (p *Panel) importAccounts(w http.ResponseWriter, r *http.Request) {
 
 	total := len(items)
 	log.Printf("panel: import finished total=%d imported=%d skipped=%d", total, imported, skipped)
-	writeJSON(w, http.StatusOK, map[string]any{
+	return map[string]any{
 		"ok":       true,
 		"total":    total,
 		"imported": imported,
 		"skipped":  skipped,
 		"errors":   errs,
 		"notes":    notes,
-	})
+	}, http.StatusOK, ""
 }
 
 // splitImportItems 把导入文件拆成逐项的 JSON：单个对象视为一项，数组逐元素。

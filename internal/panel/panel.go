@@ -138,6 +138,9 @@ type Panel struct {
 	assets  fs.FS
 	gzipped sync.Map
 
+	// agentMux /agent/* 代理运维接口的路由（agent.go），挂载在外层 /agent/ 前缀下。
+	agentMux *http.ServeMux
+
 	// releases 内嵌更新日志的解析结果；upd 后台更新检查的最近结果（update.go）。
 	releases []changelog.Release
 	upd      updateState
@@ -190,6 +193,7 @@ func New(cfg Config) *Panel {
 	p := &Panel{
 		cfg:      cfg,
 		mux:      http.NewServeMux(),
+		agentMux: http.NewServeMux(),
 		started:  time.Now(),
 		logs:     NewRing(500),
 		logins:   map[string]loginSession{},
@@ -200,6 +204,7 @@ func New(cfg Config) *Panel {
 		p.logs.SetSink(p.archiveLogLine)
 	}
 	p.routes()
+	p.agentRoutes()
 	return p
 }
 
