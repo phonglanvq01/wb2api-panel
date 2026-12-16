@@ -1860,6 +1860,7 @@ export const EN: Record<string, string> = {
   "用量账本信息": "Usage ledger info",
   "{0} 次请求": "{0} requests",
   "总 token": "Total tokens",
+  "用量总览": "Usage overview",
   "用量总览 {0}": "Usage overview {0}",
   "{0} 行 · 请求数含失败尝试": "{0} lines · request count includes failed attempts",
 }

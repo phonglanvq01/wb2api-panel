@@ -29,14 +29,24 @@ function isPlainNoZhString(node) {
   return false
 }
 
+function containsJsx(node) {
+  if (!node) return false
+  if (ts.isJsxElement(node) || ts.isJsxFragment(node)) return true
+  let found = false
+  ts.forEachChild(node, (child) => {
+    if (!found && containsJsx(child)) found = true
+  })
+  return found
+}
+
 function isJsxBoundary(node) {
   if (!ts.isJsxExpression(node)) return false
   const e = node.expression
   if (!e) return true
-  return ts.isJsxElement(e) || ts.isJsxFragment(e)
+  return containsJsx(e)
 }
 
-function collect(code, filename, options = {}) {
+export function collect(code, filename, options = {}) {
   const sf = ts.createSourceFile(filename, code, ts.ScriptTarget.Latest, true, filename.endsWith('.tsx') ? ts.ScriptKind.TSX : ts.ScriptKind.TS)
   const keys = new Set()
   const replacements = []

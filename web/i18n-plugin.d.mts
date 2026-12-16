@@ -6,3 +6,8 @@ import type { Plugin } from 'vite'
 
 export function i18nPlugin(): Plugin
 export function collectKeysFromDir(dir?: string): Map<string, string[]>
+export function collect(
+  code: string,
+  filename: string,
+  options?: Record<string, unknown>,
+): { code: string; keys: Set<string>; changed: boolean }
