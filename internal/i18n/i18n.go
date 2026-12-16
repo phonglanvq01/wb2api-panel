@@ -50,9 +50,6 @@ var (
 
 	prefixesOnce sync.Once
 	prefixKeys   []string
-
-	// opaqueTypes 缓存"含非导出字段的结构体"，这类类型整块跳过（见 deepValue）。
-	opaqueTypes sync.Map
 )
 
 // maxDepth 递归翻译层数上限，与 TS 侧 translateServerText / translateDeep 一致。
