@@ -249,7 +249,7 @@ flowchart LR
 | [Per-account proxies and proxy pools](docs/proxy.md) | Proxy pool groups, bulk import, assignment and caps, unreachable and expired proxies, egress IPs, proxies bound to specific accounts, risk-control waves per egress |
 | [Scheduled and credit tasks](docs/tasks.md) | Check-in, one-click growth tasks, task centre, streaks, travel, pausing account selection, enterprise accounts |
 | [Web admin panel](docs/panel.md) | Views and their functions, time ranges, call sources, update notice and one-click update, panel API, security headers |
-| [Agent API](docs/agent-api.md) | `/agent/*` operations API: status, account list and checks, imports, per-account proxy binding, proxy pool management (for external agents) |
+| [Agent API](docs/agent-api.md) | `/agent/*` operations API for external agents: endpoint summary, status, account list, pushing accounts in via import, checks/liveness, per-account proxy binding, proxy pools |
 | [API reference](docs/api.md) | Public endpoints, Claude Code and Codex entry points, model names and routing, health checks, request logs, upstream APIs |
 | [Official client comparison](docs/official-client.md) | Evidence for aligning outbound requests to the official desktop app, remaining gaps, how to re-check after an upstream release |
 | [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder accounts, authorisation, upstream scope, proxies, usage and migration boundaries |

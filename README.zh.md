@@ -249,7 +249,7 @@ flowchart LR
 | [按号代理与代理池](docs/proxy.md) | 代理池分组、批量导入、分配与上限、代理不通与到期、出口 IP、只许走号的代理、风控波按出口分开算 |
 | [定时任务与积分任务](docs/tasks.md) | 签到、成长任务一键完成、任务中心、连登、旅行、暂停选号、企业版账号 |
 | [Web 管理面板](docs/panel.md) | 各视图功能、时间范围、调用来源、更新提醒与一键更新、面板接口、安全响应头 |
-| [Agent 管理接口](docs/agent-api.md) | `/agent/*` 代理运维接口：状态、账号列表与检查、导入、按号绑定代理、代理池管理（供外部 agent 调用） |
+| [Agent 管理接口](docs/agent-api.md) | `/agent/*` 代理运维接口（供外部 agent 调用）：接口总览、状态、账号列表、用导入推账号进池、检查与测活、按号绑定代理、代理池管理 |
 | [API 参考](docs/api.md) | 对外端点、Claude Code 与 Codex 入口、模型名与模型路由、健康检查、请求日志、上游接口 |
 | [官方客户端对照](docs/official-client.md) | 出站请求按官方桌面端对齐的依据、未对齐项、官方升级后怎么核对 |
 | [多平台上游（实验）](docs/multi-platform.md) | TraeWork／Trae Code／Qoder 账号、授权、上游范围、代理、用量与迁移边界 |

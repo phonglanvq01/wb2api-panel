@@ -10,6 +10,48 @@ grants access to `/agent/*`; the admin key is rejected there and the agent key
 cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 (every request returns `403`).
 
+- [Endpoint summary](#endpoint-summary)
+- [Base URL & network access](#base-url--network-access)
+- [Authentication](#authentication)
+- [Conventions](#conventions)
+- [Quick start](#quick-start)
+- [Status](#status)
+- [Accounts](#accounts)
+- [Getting new accounts into the server](#getting-new-accounts-into-the-server)
+- [Proxies (egress lanes)](#proxies-egress-lanes)
+- [Pools](#pools)
+- [Errors](#errors)
+
+## Endpoint summary
+
+| Method | Path | What it does |
+| --- | --- | --- |
+| `GET` | `/agent/status` | Server version, uptime, pool counters, proxy summary |
+| `GET` | `/agent/accounts` | List accounts (search / filter / sort / page) |
+| `GET` | `/agent/accounts/{uid}` | One account + stored quota |
+| `POST` | `/agent/accounts` | Not routed → `405`. Use `POST /agent/accounts/import` |
+| `POST` | `/agent/accounts/import` | Push new accounts (credentials JSON) into the pool |
+| `GET` | `/agent/accounts/{uid}/quota` | Live balance refresh for one account |
+| `POST` | `/agent/accounts/{uid}/check` | Refresh balance, optional liveness chat test |
+| `POST` | `/agent/accounts/check` | Batch check (up to 3 concurrent) |
+| `POST` | `/agent/accounts/{uid}/liveness` | Real liveness chat test |
+| `POST` | `/agent/accounts/{uid}/proxy` | Bind account to a pool or a specific proxy |
+| `DELETE` | `/agent/accounts/{uid}/proxy` | Unbind account from its proxy/pool |
+| `GET` | `/agent/proxies` | Full proxy view: settings, pools, proxies, warnings |
+| `POST` | `/agent/proxies` | Add one or more proxies (single URL or batch text) |
+| `POST` | `/agent/proxies/assign` | Bind accounts to a pool or proxy (or all unbound) |
+| `POST` | `/agent/proxies/rebalance` | Rebalance a pool (changes egress IPs) |
+| `POST` | `/agent/proxies/{id}/accounts` | Pin specific accounts to one proxy |
+| `POST` | `/agent/proxies/{id}/test` | Test connectivity + exit IP |
+| `DELETE` | `/agent/proxies/{id}` | Delete a proxy |
+| `GET` | `/agent/pools` | List pools + proxy settings |
+| `POST` | `/agent/pools` | Create a pool |
+| `POST` | `/agent/pools/{id}/rebalance` | Rebalance a pool by ID or name |
+
+> **There is no `POST /agent/accounts` (create) endpoint.** Accounts enter the
+> pool only through `POST /agent/accounts/import` (same handler as the panel's
+> import endpoint). `GET /agent/accounts` is a read-only list.
+
 ## Base URL & network access
 
 The API is served by the same HTTP server as the gateway and panel (default
@@ -40,6 +82,8 @@ Authorization: Bearer <agent_api_key>
 - `agent_api_key` empty → `403 {"ok":false,"error":"agent api key not configured"}`.
 - `agent_api_key` is stored as plaintext in `config.json`; the admin `api_key`
   is stored hashed and can be set as plaintext (auto-hashed on load/save).
+- The same `/agent/*` paths are also under the panel's security headers
+  (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, CSP).
 
 ## Conventions
 
@@ -54,12 +98,15 @@ Authorization: Bearer <agent_api_key>
 - Account `status` values: `healthy`, `cooling`, `disabled`, `paused`,
   `proxy_blocked`.
 - Account fields include `uid`, `nickname`, `note`, `realm`, `enterprise`,
-  `status`, `healthy`, `enabled`, `cooling`, `cool_remaining_sec`,
-  `disabled`, `disabled_reason`, `paused`, `proxy_blocked`, `credits`,
+  `status`, `healthy`, `enabled`, `cooling`, `cool_kind`, `cool_remaining_sec`,
+  `disabled`, `disabled_reason`, `paused`, `proxy_blocked`, `reason`, `credits`,
   `credits_total`, `credits_expiring`, `credits_earliest_expiry`,
   `credits_earliest_remaining`, `priority`, `groups`, `blocked_models`,
   `rate_limited_models`, `success_count`, `err_total`, `in_flight`,
   `last_success`, `last_err`, `last_liveness`, `has_proxy`, `proxy`.
+- `proxy` (when present) contains `pool`, `pool_name`, `proxy_id`,
+  `proxy_name`, `url_masked`, `manual`, `exit_ip`, `exit_geo`, `waiting`,
+  `blocked`.
 
 ## Quick start
 
@@ -123,7 +170,7 @@ curl -s -X POST "$POOL/agent/accounts/<uid>/liveness" \
 
 ### `GET /agent/accounts`
 
-Query parameters:
+Read-only account list. Query parameters:
 
 | param | default | description |
 | --- | --- | --- |
@@ -151,6 +198,8 @@ One account plus its stored quota summary.
 }
 ```
 
+`404 {"ok":false,"error":"account not found"}` when the UID is not in the pool.
+
 ### `GET /agent/accounts/{uid}/quota`
 
 Live balance refresh (calls the upstream resource endpoint and writes the
@@ -167,7 +216,8 @@ Refreshes the balance (does not spend credits). Optional body:
 | `model` | string | Model for the liveness test; omitted = cheapest available |
 
 Response is HTTP 200 with `ok: true`, `alive: true/false`, optional `error`,
-`account`, `quota`, and (when `liveness: true`) `liveness` + `reply`.
+`account`, `quota`, and (when `liveness: true`) `liveness` + `reply`
+(or `liveness_error` if the test could not run).
 
 ### `POST /agent/accounts/check`
 
@@ -186,18 +236,123 @@ account, plus optional `liveness` and `model`. Runs up to 3 checks concurrently.
 
 ### `POST /agent/accounts/{uid}/liveness`
 
-Real liveness chat test (same as the panel's 测活 button). Optional body
+Real liveness chat test (same as the panel's test button). Optional body
 `{"model":"..."}`. Returns `{"ok":true,"result":{...},"reply":"...","account":{...}}`.
-Requires the scheduler; returns `501` when unavailable.
+Requires the scheduler; returns `501` when unavailable. A test that cannot
+start returns `422`.
 
 ### `POST /agent/accounts/import`
 
-Import credentials as JSON (gateway export format or cockpit tools format).
-Body can be a single object, an array, or `{"accounts":[...],"proxy_pool":"..."}`.
-`proxy_pool` can also be passed as a query parameter; omit or use `"-"` for no
-proxy binding. Same rules and response as the panel import endpoint.
+**This is how new accounts get into the server.** It is the only write path
+that creates/updates accounts and is shared with the panel's import endpoint.
 
-## Proxies
+Body is JSON in either of the two credential formats the panel accepts:
+
+- gateway auth export format (`auth` nested object or flat `accessToken` fields),
+- cockpit tools format (`uid`, `access_token`, `refresh_token`, `domain`, …).
+
+The body can be:
+
+- a single credential object,
+- an array of credential objects,
+- an object wrapping them: `{"accounts":[...], "proxy_pool":"cn"}`.
+
+Optional proxy routing:
+
+| field | where | description |
+| --- | --- | --- |
+| `proxy_pool` | JSON body (inside the wrapper) or `?proxy_pool=` query | Pool ID or name. Omit = domain default pool; `"-"` = no proxy binding. |
+
+There is **no** `proxy_id` / `proxy` option on import: imported accounts are
+placed in a pool and get a proxy from that pool's least-bound assignment. To
+pin an account to one specific proxy, import it first and then call
+`POST /agent/accounts/{uid}/proxy` (or `POST /agent/proxies/{id}/accounts`).
+
+Response:
+
+```json
+{
+  "ok": true,
+  "total": 1,
+  "imported": 1,
+  "skipped": 0,
+  "errors": [],
+  "notes": []
+}
+```
+
+Rules and side effects (same as the panel import):
+
+- Each credential is validated (`uid` must match `[A-Za-z0-9_-]{1,64}`),
+  saved atomically into `auths/`, added to the pool and revived (old
+  disable/cooldown state cleared).
+- Existing accounts keep their previous proxy binding when the credential
+  carries none; new accounts go into the selected pool (or default pool) or
+  stay unbound.
+- Global accounts get registration activation + trial claim; non-enterprise
+  accounts get a daily check-in; the balance is fetched when possible.
+  Failures are logged and reported in `notes`, they do not abort the import.
+- Accounts blocked by the proxy pool (no slot, broken proxy) skip check-in
+  until the proxy recovers (`notes` explains why).
+- `400` for invalid JSON / empty array; `404` for an unknown pool.
+
+Example:
+
+```bash
+curl -s -X POST "$POOL/agent/accounts/import" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "accounts": [
+      {
+        "uid": "u-1234",
+        "nickname": "nine",
+        "access_token": "at-...",
+        "refresh_token": "rt-...",
+        "expires_at": 1900000000,
+        "domain": "copilot.tencent.com"
+      }
+    ],
+    "proxy_pool": "cn"
+  }'
+```
+
+To pin an imported account to one specific egress lane instead of letting the
+pool assign one, import it first and then move it:
+
+```bash
+# 1) import into the pool
+curl -s -X POST "$POOL/agent/accounts/import" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{"accounts":[{"uid":"u-1234","access_token":"at-...","refresh_token":"rt-...","domain":"copilot.tencent.com"}],"proxy_pool":"cn"}'
+
+# 2) pin it to one lane (proxy id or name)
+curl -s -X POST "$POOL/agent/accounts/u-1234/proxy" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{"proxy_id":"hk1"}'
+
+# 3) verify
+curl -s "$POOL/agent/accounts/u-1234" -H "x-api-key: $KEY"
+```
+
+There is no per-account "create" endpoint: import first, then use
+`POST /agent/accounts/{uid}/proxy` if you need to move it afterwards.
+
+## Getting new accounts into the server
+
+Short answer: there is no `POST /agent/accounts`; push credentials with
+`POST /agent/accounts/import`. Typical agent flows:
+
+1. **Push credentials you already have** — export from another tool in
+   gateway JSON or cockpit format, POST the array (optionally with
+   `proxy_pool`). The response tells you which entries were imported/skipped.
+2. **Import into a pool** — pass `"proxy_pool":"<id or name>"` in the wrapper
+   (or `?proxy_pool=` in the URL); accounts are registered and assigned a
+   proxy from that pool. Use `"-"` to import without any proxy binding.
+3. **Pin / move to a lane** — after import, `POST /agent/accounts/{uid}/proxy`
+   with `{"proxy_id":"..."}` / `{"pool":"..."}` / `{"unbind":true}`, or bulk
+   with `POST /agent/proxies/{id}/accounts` / `POST /agent/proxies/assign`.
+
+## Proxies (egress lanes)
 
 ### `GET /agent/proxies`
 
@@ -262,17 +417,12 @@ Create a pool. Fields: `name`, `max_per_proxy`, `default_cn`,
 
 Same as `POST /agent/proxies/rebalance` for a pool ID or name.
 
-## Account proxy detach
-
-`DELETE /agent/accounts/{uid}/proxy` unbinds the account from its proxy/pool.
-`POST /agent/accounts/{uid}/proxy` with `{"unbind":true}` does the same.
-
 ## Errors
 
 | status | meaning |
 | --- | --- |
 | `400` | Bad input (invalid JSON, missing fields, unknown pool/proxy when required) |
-| `403` | Missing/invalid API key |
+| `403` | Missing/invalid API key, or `agent_api_key` not configured |
 | `404` | Account, proxy or pool not found |
 | `409` | Conflict (e.g. pool delete with proxies still in it) |
 | `422` | Liveness could not be started (e.g. no model available) |
