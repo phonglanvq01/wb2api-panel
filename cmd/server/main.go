@@ -335,6 +335,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	// live 承载可热改字段（api_key/soft_rate/脱敏开关），面板保存配置时在线替换。
 	live := livecfg.New(livecfg.Snapshot{
 		APIKey:               cfg.APIKey,
+		APIKeyHash:           cfg.APIKeyHash,
 		SoftCooldown:         cfg.SoftRateDur,
 		SanitizeFingerprints: cfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     cfg.Logging.RequestClientInfo,
@@ -458,6 +459,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		Scheduler:   sch,
 		AuthDir:     cfg.AuthDir,
 		APIKey:      cfg.APIKey,
+		APIKeyHash:  cfg.APIKeyHash,
 		RedisMode:   redisMode,
 		StickyCount: sessCount,
 		Version:     appVersion,
@@ -496,6 +498,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		Pool:         p,
 		Upstream:     up,
 		APIKey:       cfg.APIKey,
+		APIKeyHash:   cfg.APIKeyHash,
 		Keys:         keys,
 		Session:      sessRouter,
 		StickyCount:  sessCount,
@@ -627,7 +630,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	stable := time.AfterFunc(selfupdate.StableAfter, upd.MarkStable)
 	defer stable.Stop()
 
-	log.Printf("workbuddy2api listening on %s (api_key=%v)，管理面板 http://127.0.0.1%s/panel/", cfg.Listen, cfg.APIKey != "", panelListenPath(cfg.Listen))
+	log.Printf("workbuddy2api listening on %s (api_key=%v)，管理面板 http://127.0.0.1%s/panel/", cfg.Listen, cfg.APIKey != "" || cfg.APIKeyHash != "", panelListenPath(cfg.Listen))
 	if err := srv.Serve(ln); err != nil && err != http.ErrServerClosed {
 		// 监听出错也走一遍停机，等最后一次落盘和在途请求做完再返回：直接返回的话，
 		// 停机协程会在进程退出、后面的 defer 收尾时还在写数据目录
@@ -874,6 +877,7 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	// 4) 热应用：能立即生效的字段全部应用，并列出仍需重启的字段。
 	live.Store(livecfg.Snapshot{
 		APIKey:               runtimeCfg.APIKey,
+		APIKeyHash:           runtimeCfg.APIKeyHash,
 		SoftCooldown:         runtimeCfg.SoftRateDur,
 		SanitizeFingerprints: runtimeCfg.Features.SanitizeBlacklistFingerprints,
 		RecordClientInfo:     runtimeCfg.Logging.RequestClientInfo,

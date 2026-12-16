@@ -31,6 +31,7 @@
 |---|---|---|
 | `listen` | `:7863` | HTTP 监听地址 |
 | `api_key` | 空 | 管理员密钥：能登面板、调全部接口，不受客户端密钥的上限约束；空 = 不鉴权（但建过[客户端密钥](api.md#客户端密钥)后 `/v1/*` 仍必须带密钥） |
+| `api_key_hash` | 空 | 可选：`api_key` 的 SHA-256 哈希（`sha256:<64 位 hex>` 或裸 64 位 hex）。设置后把 `api_key` 留空即可只存哈希；`api_key` 与哈希任一匹配都放行。生成：`printf '%s' 'sk-你的密钥' \| sha256sum \| awk '{print "sha256:"$1}'` |
 | `auth_dir` | `./auths` | 账号凭证目录 |
 | `state_file` | `./data/state.json` | 账号池状态文件；用量统计、请求归档、模型探测结果、客户端密钥（`api_keys.json`）、新平台账号与账本（`providers.json`、`providers.json.activity.json`、`providers.json.attempts.json`）、会话记录（`sessions.json`）都放在同一目录 |
 | `dns_servers` | 空 | 出站解析只问这几台 DNS 服务器，按顺序试，前一台连不上换下一台；每项是 IP 或 `IP:端口`（没写端口用 53），写域名会在启动时报错。空 = 用系统解析器。用在没有 `/etc/resolv.conf` 的环境（Android、精简容器），那时 Go 的解析器会退回问本机 53 端口，查什么都失败。换的是整个进程的解析器：对话、积分、网页请求，更新检查、Redis 镜像都跟着换；国内版的 HTTPDNS 和钉 IP 的连接本来就直接连 IP，不受影响。需重启 |
@@ -228,6 +229,7 @@
 |---|---|
 | `WB2A_LISTEN` | `listen` |
 | `WB2A_API_KEY` | `api_key` |
+| `WB2A_API_KEY_HASH` | `api_key_hash` |
 | `WB2A_AUTH_DIR` | `auth_dir` |
 | `WB2A_STATE_FILE` | `state_file` |
 | `WB2A_DNS` | `dns_servers`（逗号分隔，如 `223.5.5.5,119.29.29.29`） |

@@ -42,12 +42,13 @@ import (
 
 // Config handler 依赖。
 type Config struct {
-	Providers *providers.Manager
-	Pool      *pool.Pool
-	Upstream  *upstream.Client
-	APIKey    string         // 管理员密钥，空 = 不鉴权（静态值；与 Live 同时给出时 Live 优先）
-	Keys      *apikeys.Store // 面板里建的客户端密钥（可选；nil = 只认管理员密钥），见 apikey.go
-	MaxRotate int            // 单请求最多换号次数，默认 3
+	Providers  *providers.Manager
+	Pool       *pool.Pool
+	Upstream   *upstream.Client
+	APIKey     string         // 管理员密钥，空 = 不鉴权（静态值；与 Live 同时给出时 Live 优先）
+	APIKeyHash string         // api_key 的 SHA-256（可选，与 APIKey 任一匹配即通过）
+	Keys       *apikeys.Store // 面板里建的客户端密钥（可选；nil = 只认管理员密钥），见 apikey.go
+	MaxRotate  int            // 单请求最多换号次数，默认 3
 	// Session 会话粘性路由器（可选；nil = 关闭粘性，纯 Pick 轮换）。
 	Session *session.Router
 	// StickyCount 返回当前粘性会话绑定数（供 /status）；nil 时报告 0。
@@ -102,6 +103,7 @@ func (h *Handler) loadLive() livecfg.Snapshot {
 	}
 	return livecfg.Snapshot{
 		APIKey:           h.cfg.APIKey,
+		APIKeyHash:       h.cfg.APIKeyHash,
 		SoftCooldown:     h.cfg.SoftCooldown,
 		RecordClientInfo: h.cfg.RecordClientInfo,
 	}
@@ -208,7 +210,8 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 func (h *Handler) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !httpauth.VerifyBearer(r, h.loadLive().APIKey) {
+		live := h.loadLive()
+		if !httpauth.VerifyBearerAny(r, live.APIKey, live.APIKeyHash) {
 			writeOpenAIError(w, http.StatusUnauthorized, "invalid_api_key", "missing or invalid API key")
 			return
 		}

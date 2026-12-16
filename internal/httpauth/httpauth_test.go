@@ -7,6 +7,7 @@ package httpauth
 import (
 	"net/http"
 	"net/http/httptest"
+	"strings"
 	"testing"
 )
 
@@ -94,5 +95,39 @@ func TestDigestIsFixedLength(t *testing.T) {
 	}
 	if len(digest("x")) != 32 {
 		t.Errorf("sha256 digest length = %d, want 32", len(digest("x")))
+	}
+}
+
+func TestHashKeyAndVerifyBearerAny(t *testing.T) {
+	key := "sk-abc123"
+	hash := HashKey(key)
+	if len(hash) != 64 {
+		t.Fatalf("HashKey length = %d, want 64", len(hash))
+	}
+	if got, ok := NormalizeHash("sha256:" + strings.ToUpper(hash)); !ok || got != hash {
+		t.Fatalf("NormalizeHash = %q, %v; want %q, true", got, ok, hash)
+	}
+	if _, ok := NormalizeHash("not-a-hash"); ok {
+		t.Fatal("invalid hash accepted")
+	}
+	if !EqualHash(key, "sha256:"+hash) || EqualHash("sk-wrong", hash) {
+		t.Fatal("EqualHash result wrong")
+	}
+	cases := []struct {
+		name      string
+		key, hash string
+		authz     string
+		want      bool
+	}{
+		{"empty both", "", "", "", true},
+		{"plain key", key, "", "Bearer " + key, true},
+		{"hash only", "", "sha256:" + hash, "Bearer " + key, true},
+		{"hash wrong key", "", hash, "Bearer sk-wrong", false},
+		{"hash without header", "", hash, "", false},
+	}
+	for _, c := range cases {
+		if got := VerifyBearerAny(req(c.authz), c.key, c.hash); got != c.want {
+			t.Errorf("%s: got %v, want %v", c.name, got, c.want)
+		}
 	}
 }

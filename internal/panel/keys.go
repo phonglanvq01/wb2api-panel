@@ -59,7 +59,7 @@ func (p *Panel) keysList(w http.ResponseWriter, r *http.Request) {
 	for _, k := range keys {
 		out = append(out, viewKey(k, now))
 	}
-	adminSet := p.apiKey() != ""
+	adminSet := p.apiKeySet()
 	resp := map[string]any{
 		"keys":          out,
 		"admin_key_set": adminSet,

@@ -12,6 +12,7 @@ package httpauth
 import (
 	"crypto/sha256"
 	"crypto/subtle"
+	"encoding/hex"
 	"net/http"
 	"strings"
 )
@@ -66,4 +67,56 @@ func Equal(a, b string) bool {
 func digest(s string) []byte {
 	sum := sha256.Sum256([]byte(s))
 	return sum[:]
+}
+
+// HashKey 返回密钥的 SHA-256 十六进制摘要（小写），供 config.json 的 api_key_hash 使用。
+func HashKey(key string) string {
+	sum := sha256.Sum256([]byte(key))
+	return hex.EncodeToString(sum[:])
+}
+
+// NormalizeHash 校验并归一化 api_key_hash：接受 64 位十六进制，可带 sha256: 前缀，返回不带前缀的小写值。
+func NormalizeHash(hash string) (string, bool) {
+	h := strings.TrimSpace(strings.ToLower(hash))
+	h = strings.TrimPrefix(h, "sha256:")
+	if len(h) != 64 {
+		return "", false
+	}
+	if _, err := hex.DecodeString(h); err != nil {
+		return "", false
+	}
+	return h, true
+}
+
+// EqualHash 常量时间比较明文密钥与 api_key_hash。
+func EqualHash(key, hash string) bool {
+	h, ok := NormalizeHash(hash)
+	if !ok {
+		return false
+	}
+	return subtle.ConstantTimeCompare([]byte(HashKey(key)), []byte(h)) == 1
+}
+
+// VerifyBearerAny 校验 Bearer 头：key 或 hash 任一匹配即通过；两者都为空表示未启用鉴权。
+func VerifyBearerAny(r *http.Request, key, hash string) bool {
+	if key == "" && hash == "" {
+		return true
+	}
+	authz := r.Header.Get("Authorization")
+	tok := ""
+	hasBearer := strings.HasPrefix(authz, bearerPrefix)
+	if hasBearer {
+		tok = authz[len(bearerPrefix):]
+	}
+	ok := false
+	if key != "" {
+		ok = subtle.ConstantTimeCompare(digest(tok), digest(key)) == 1 && hasBearer
+	}
+	if !ok && hash != "" {
+		h, valid := NormalizeHash(hash)
+		if valid && hasBearer {
+			ok = subtle.ConstantTimeCompare([]byte(HashKey(tok)), []byte(h)) == 1
+		}
+	}
+	return ok
 }

@@ -50,15 +50,16 @@ import (
 
 // Config 面板依赖（main 装配注入）。
 type Config struct {
-	Providers *providers.Manager
-	Pool      *pool.Pool
-	Upstream  *upstream.Client
-	Scheduler *scheduler.Scheduler // 手动触发签到/保活；nil 时对应接口返回 501
-	AuthDir   string               // OAuth 登录完成后凭证落盘目录
-	APIKey    string               // 管理员密钥，空 = 不鉴权（与主服务同语义）；与 Live 同时给出时 Live 优先
-	Keys      *apikeys.Store       // 客户端密钥（nil = 密钥接口返回 501）
-	RedisMode string               // "upstash" / "noop"，仅观测透出
-	Version   string               // 网关版本号（语义化版本，不带 v）
+	Providers  *providers.Manager
+	Pool       *pool.Pool
+	Upstream   *upstream.Client
+	Scheduler  *scheduler.Scheduler // 手动触发签到/保活；nil 时对应接口返回 501
+	AuthDir    string               // OAuth 登录完成后凭证落盘目录
+	APIKey     string               // 管理员密钥，空 = 不鉴权（与主服务同语义）；与 Live 同时给出时 Live 优先
+	APIKeyHash string               // api_key 的 SHA-256（可选）；与 Live 同时给出时 Live 优先
+	Keys       *apikeys.Store       // 客户端密钥（nil = 密钥接口返回 501）
+	RedisMode  string               // "upstash" / "noop"，仅观测透出
+	Version    string               // 网关版本号（语义化版本，不带 v）
 
 	// ProviderLiveness 与 Handler 创建后装配，nil 时新平台测活返回 501。
 	ProviderLiveness func(context.Context, string, string) (providers.LivenessResponse, error)
@@ -308,7 +309,7 @@ func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // 即用新值（无需重启）。
 func (p *Panel) withAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
-		if !httpauth.VerifyBearer(r, p.apiKey()) {
+		if !httpauth.VerifyBearerAny(r, p.apiKey(), p.apiKeyHash()) {
 			writeErr(w, http.StatusUnauthorized, "invalid_api_key")
 			return
 		}
@@ -322,6 +323,19 @@ func (p *Panel) apiKey() string {
 		return p.cfg.Live.Load().APIKey
 	}
 	return p.cfg.APIKey
+}
+
+// apiKeyHash 当前生效密钥哈希（Live 优先，回落静态字段）。
+func (p *Panel) apiKeyHash() string {
+	if p.cfg.Live != nil {
+		return p.cfg.Live.Load().APIKeyHash
+	}
+	return p.cfg.APIKeyHash
+}
+
+// apiKeySet 是否启用了管理员密钥（明文或哈希任一非空）。
+func (p *Panel) apiKeySet() bool {
+	return p.apiKey() != "" || p.apiKeyHash() != ""
 }
 
 // expiringSoonWindow 返回调度器当前生效的快过期路由窗口；测试面板无调度器时返回 0。
@@ -348,7 +362,7 @@ func (p *Panel) overview(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, http.StatusOK, map[string]any{
 		"version":         p.cfg.Version,
 		"uptime_sec":      int(time.Since(p.started).Seconds()),
-		"auth_required":   p.apiKey() != "",
+		"auth_required":   p.apiKeySet(),
 		"redis_mode":      p.cfg.RedisMode,
 		"sticky_sessions": sticky,
 		"total":           total,

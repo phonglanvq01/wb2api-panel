@@ -1159,3 +1159,17 @@ func TestCrossRealmModes(t *testing.T) {
 		t.Errorf("序列化结果=%s，应含 \"cross_realm\":\"merge\"", b)
 	}
 }
+
+func TestAPIKeyHashNormalizeAndValidate(t *testing.T) {
+	h := strings.Repeat("a", 64)
+	c, err := ParseConfig([]byte(`{"api_key":"","api_key_hash":"SHA256:` + strings.ToUpper(h) + `"}`))
+	if err != nil {
+		t.Fatalf("ParseConfig hash: %v", err)
+	}
+	if c.APIKeyHash != h {
+		t.Fatalf("APIKeyHash = %q, want %q", c.APIKeyHash, h)
+	}
+	if _, err := ParseConfig([]byte(`{"api_key_hash":"bogus"}`)); err == nil {
+		t.Fatal("invalid api_key_hash should fail")
+	}
+}

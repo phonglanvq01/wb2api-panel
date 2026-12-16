@@ -66,6 +66,7 @@ export const CONFIG_TABS: ConfigTab[] = [
       fields: [
         { name: 'listen', path: ['listen'], label: '监听地址', kind: 'text', placeholder: ':7863', restart: true },
         { name: 'api_key', path: ['api_key'], label: 'API 密钥', kind: 'password', placeholder: '留空 = 不鉴权', hint: '立即生效（含面板自身）' },
+        { name: 'api_key_hash', path: ['api_key_hash'], label: 'API 密钥哈希（可选）', kind: 'text', placeholder: 'sha256:<64 位十六进制>', hint: '用 SHA-256 代替明文 api_key 保存；设置后把 api_key 留空即可用原密钥登录。api_key 与哈希任一匹配都放行。' },
         num('package_detail_limit', ['panel', 'package_detail_limit'], '单账号明细默认展示条数', '5', { min: 1, hint: '积分构成页按最早到期展示，其余未用完包聚合' }),
         toggle('update_check', ['panel', 'update_check'], '检查更新', '每 6 小时从 GitHub 读取一次更新日志，有新版本时在面板提醒；关闭后不再联网检查'),
         {

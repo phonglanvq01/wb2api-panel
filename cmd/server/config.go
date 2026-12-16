@@ -20,6 +20,7 @@ import (
 	"unicode"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/glob"
+	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
 	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 	"github.com/yreidev/workbuddy2api-panel/internal/prompt"
 	"github.com/yreidev/workbuddy2api-panel/internal/targets"
@@ -27,10 +28,11 @@ import (
 
 // Config 顶层配置。
 type Config struct {
-	Listen    string `json:"listen"`     // ":7863"
-	APIKey    string `json:"api_key"`    // 空 = 不鉴权
-	AuthDir   string `json:"auth_dir"`   // ./auths
-	StateFile string `json:"state_file"` // ./data/state.json
+	Listen     string `json:"listen"`                 // ":7863"
+	APIKey     string `json:"api_key"`                // 空 = 不鉴权
+	APIKeyHash string `json:"api_key_hash,omitempty"` // 可选：api_key 的 SHA-256（sha256:<hex> 或 64 位 hex），与 api_key 任一匹配即通过
+	AuthDir    string `json:"auth_dir"`               // ./auths
+	StateFile  string `json:"state_file"`             // ./data/state.json
 
 	// DNSServers 出站解析只问这几台 DNS 服务器（IP 或 IP:端口，没写端口用 53），按顺序试；空 = 系统解析器。
 	// 用在没有 /etc/resolv.conf 的环境（Android、精简容器）。WB2A_DNS（逗号分隔）覆盖。需重启。
@@ -528,6 +530,9 @@ func applyEnv(c *Config) {
 	if v := os.Getenv("WB2A_API_KEY"); v != "" {
 		c.APIKey = v
 	}
+	if v := os.Getenv("WB2A_API_KEY_HASH"); v != "" {
+		c.APIKeyHash = v
+	}
 	if v := os.Getenv("WB2A_AUTH_DIR"); v != "" {
 		c.AuthDir = v
 	}
@@ -614,6 +619,13 @@ func applyEnv(c *Config) {
 
 func (c *Config) normalize() error {
 	var err error
+	if c.APIKeyHash != "" {
+		h, ok := httpauth.NormalizeHash(c.APIKeyHash)
+		if !ok {
+			return fmt.Errorf("api_key_hash: must be 64 hex characters (optionally prefixed with sha256:)")
+		}
+		c.APIKeyHash = h
+	}
 	if c.Panel.PackageDetailLimit <= 0 {
 		c.Panel.PackageDetailLimit = 5
 	}

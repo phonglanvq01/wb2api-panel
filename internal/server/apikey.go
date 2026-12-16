@@ -66,9 +66,11 @@ func (p principal) label() string {
 
 // authenticate 认出请求带的密钥。xAPIKey 为 true 时另认 x-api-key 头（Claude Code / Codex 入口）。
 func (h *Handler) authenticate(r *http.Request, xAPIKey bool) (principal, *apikeys.Denied) {
-	admin := h.loadLive().APIKey
+	live := h.loadLive()
+	admin, adminHash := live.APIKey, live.APIKeyHash
+	adminSet := admin != "" || adminHash != ""
 	tok := httpauth.Token(r, xAPIKey)
-	if admin != "" && tok != "" && httpauth.Equal(tok, admin) {
+	if adminSet && tok != "" && ((admin != "" && httpauth.Equal(tok, admin)) || (adminHash != "" && httpauth.EqualHash(tok, adminHash))) {
 		return principal{admin: true}, nil
 	}
 	now := time.Now()
@@ -78,7 +80,7 @@ func (h *Handler) authenticate(r *http.Request, xAPIKey bool) (principal, *apike
 		}
 		return principal{key: &k}, nil
 	}
-	if admin == "" && !h.cfg.Keys.Any() {
+	if !adminSet && !h.cfg.Keys.Any() {
 		return principal{}, nil
 	}
 	return principal{}, &apikeys.Denied{Status: http.StatusUnauthorized, Code: "invalid_api_key", Message: "missing or invalid API key"}
