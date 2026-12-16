@@ -31,6 +31,8 @@ cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 | `GET` | `/agent/accounts/{uid}` | One account + stored quota |
 | `POST` | `/agent/accounts` | Not routed → `405`. Use `POST /agent/accounts/import` |
 | `POST` | `/agent/accounts/import` | Push new accounts (credentials JSON) into the pool |
+| `DELETE` | `/agent/accounts/{uid}` | Remove one account (out of the pool + delete its auth file) |
+| `DELETE` | `/agent/accounts` | Remove accounts in bulk (`uids`, `filter`, `all`) |
 | `GET` | `/agent/accounts/{uid}/quota` | Live balance refresh for one account |
 | `POST` | `/agent/accounts/{uid}/check` | Refresh balance, optional liveness chat test |
 | `POST` | `/agent/accounts/check` | Batch check (up to 3 concurrent) |
@@ -47,6 +49,7 @@ cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 | `GET` | `/agent/pools` | List pools + proxy settings |
 | `POST` | `/agent/pools` | Create a pool |
 | `POST` | `/agent/pools/{id}/rebalance` | Rebalance a pool by ID or name |
+| `DELETE` | `/agent/pools/{id}` | Delete an empty pool (`400` if it still has proxies) |
 
 > **There is no `POST /agent/accounts` (create) endpoint.** Accounts enter the
 > pool only through `POST /agent/accounts/import` (same handler as the panel's
@@ -84,6 +87,11 @@ Authorization: Bearer <agent_api_key>
   is stored hashed and can be set as plaintext (auto-hashed on load/save).
 - The same `/agent/*` paths are also under the panel's security headers
   (`X-Content-Type-Options`, `X-Frame-Options`, `Referrer-Policy`, CSP).
+- **All `/agent/*` responses are in English**, including backend error and
+  reason strings (they are run through the Go-side dictionary in
+  `internal/i18n`). Regenerate that dictionary with
+  `node scripts/gen-i18n-go.mjs` after editing
+  `web/src/lib/i18n-server.ts`.
 
 ## Conventions
 
@@ -148,7 +156,7 @@ curl -s -X POST "$POOL/agent/accounts/<uid>/liveness" \
 ```json
 {
   "ok": true,
-  "version": "1.16.0-beta.16",
+  "version": "1.16.0-beta.17",
   "uptime_sec": 123,
   "auth_required": true,
   "accounts": {
@@ -337,6 +345,46 @@ curl -s "$POOL/agent/accounts/u-1234" -H "x-api-key: $KEY"
 There is no per-account "create" endpoint: import first, then use
 `POST /agent/accounts/{uid}/proxy` if you need to move it afterwards.
 
+### `DELETE /agent/accounts/{uid}`
+
+Remove one account from the pool: it is dropped from the pool, its auth file
+(`auths/workbuddy-<uid>.json`) is deleted and its proxy slot is freed for
+accounts waiting for a proxy.
+
+```json
+{"ok": true, "deleted": 1, "uid": "u1"}
+```
+
+If the auth file could not be deleted the response also has `file_error`
+(the account is already out of the pool). `404 {"ok":false,"error":"account not found"}`
+when the UID is not in the pool.
+
+### `DELETE /agent/accounts`
+
+Bulk removal. Body fields (all optional, combined as a union):
+
+| field | type | description |
+| --- | --- | --- |
+| `uids` | string[] | Account UIDs (alias: `ids`) |
+| `filter` | string | Same comma-separated filter as `GET /agent/accounts`; every matching account is removed |
+| `all` | boolean | Remove every account in the pool |
+
+At least one of `uids`, `filter` or `all` is required, otherwise `400`.
+Removal runs account by account; one failure does not stop the rest.
+
+```json
+{
+  "ok": true,
+  "deleted": 2,
+  "failed": [{ "uid": "missing", "error": "account not found" }],
+  "file_errors": []
+}
+```
+
+`ok` is `true` when at least one account was removed; `file_errors` lists
+accounts whose auth file could not be deleted (they are already out of the
+pool).
+
 ## Getting new accounts into the server
 
 Short answer: there is no `POST /agent/accounts`; push credentials with
@@ -416,6 +464,13 @@ Create a pool. Fields: `name`, `max_per_proxy`, `default_cn`,
 ### `POST /agent/pools/{id}/rebalance`
 
 Same as `POST /agent/proxies/rebalance` for a pool ID or name.
+
+### `DELETE /agent/pools/{id}`
+
+Delete a pool by ID or name. Returns `{"ok":true,"deleted":1,"id":"..."}`.
+`400` when the pool still contains proxies (delete or move them first);
+`404` when the pool does not exist. Accounts bound to the pool are unbound
+when the pool goes away.
 
 ## Errors
 

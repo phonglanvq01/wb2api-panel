@@ -24,11 +24,39 @@ import (
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/httpauth"
+	"github.com/yreidev/workbuddy2api-panel/internal/i18n"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
 	"github.com/yreidev/workbuddy2api-panel/internal/proxies"
 )
 
 const agentBodyLimit = 32 << 20
+
+// writeAgentJSON /agent/* 的 JSON 响应：先按词典把中文文案翻成英文，再序列化。
+// 纯展示层处理——只动字符串值，键、状态码和业务结果都不变；面板接口不走这条路径。
+func writeAgentJSON(w http.ResponseWriter, status int, v any) {
+	raw, _ := json.Marshal(i18n.JSON(v))
+	w.Header().Set("Content-Type", "application/json")
+	w.WriteHeader(status)
+	_, _ = w.Write(raw)
+}
+
+// writeAgentErr /agent/* 的错误响应，错误文案同样过一遍翻译。
+func writeAgentErr(w http.ResponseWriter, status int, msg string) {
+	writeAgentJSON(w, status, map[string]any{"ok": false, "error": msg})
+}
+
+// writeAgentProxyErr 与 writeProxyErr 同口径（池或代理不存在 404、写不进文件 500、
+// 其余 400），只是错误文案要走翻译层。
+func writeAgentProxyErr(w http.ResponseWriter, err error) {
+	switch {
+	case errors.Is(err, proxies.ErrNotFound):
+		writeAgentErr(w, http.StatusNotFound, err.Error())
+	case errors.Is(err, proxies.ErrSave):
+		writeAgentErr(w, http.StatusInternalServerError, err.Error())
+	default:
+		writeAgentErr(w, http.StatusBadRequest, err.Error())
+	}
+}
 
 // AgentHandler 返回 /agent/* 接口的 handler，由主路由挂载在 /agent/ 前缀下。
 func (p *Panel) AgentHandler() http.Handler {
@@ -43,6 +71,8 @@ func (p *Panel) agentRoutes() {
 	m.HandleFunc("GET /agent/status", p.agentAuth(p.agentStatus))
 	m.HandleFunc("GET /agent/accounts", p.agentAuth(p.agentAccountsList))
 	m.HandleFunc("POST /agent/accounts/import", p.agentAuth(p.agentAccountsImport))
+	m.HandleFunc("DELETE /agent/accounts", p.agentAuth(p.agentAccountsDelete))
+	m.HandleFunc("DELETE /agent/accounts/{uid}", p.agentAuth(p.agentAccountDelete))
 	m.HandleFunc("POST /agent/accounts/check", p.agentAuth(p.agentAccountsCheckBatch))
 	m.HandleFunc("GET /agent/accounts/{uid}", p.agentAuth(p.agentAccountGet))
 	m.HandleFunc("GET /agent/accounts/{uid}/quota", p.agentAuth(p.agentAccountQuota))
@@ -60,6 +90,7 @@ func (p *Panel) agentRoutes() {
 	m.HandleFunc("GET /agent/pools", p.agentAuth(p.agentPoolsList))
 	m.HandleFunc("POST /agent/pools", p.agentAuth(p.agentPoolCreate))
 	m.HandleFunc("POST /agent/pools/{id}/rebalance", p.agentAuth(p.agentPoolRebalance))
+	m.HandleFunc("DELETE /agent/pools/{id}", p.agentAuth(p.agentPoolDelete))
 }
 
 // agentAuth 鉴权：Authorization: Bearer 或 x-api-key，只认独立的 agent_api_key。
@@ -68,12 +99,12 @@ func (p *Panel) agentAuth(next http.HandlerFunc) http.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) {
 		key := p.agentAPIKey()
 		if key == "" {
-			writeErr(w, http.StatusForbidden, "agent api key not configured")
+			writeAgentErr(w, http.StatusForbidden, "agent api key not configured")
 			return
 		}
 		tok := httpauth.Token(r, true)
 		if !httpauth.VerifyTokenAny(tok, key, "") {
-			writeErr(w, http.StatusForbidden, "invalid or missing agent api key")
+			writeAgentErr(w, http.StatusForbidden, "invalid or missing agent api key")
 			return
 		}
 		next(w, r)
@@ -90,7 +121,7 @@ func decodeAgentJSON(r *http.Request, v any) error {
 
 func (p *Panel) agentProxiesReady(w http.ResponseWriter) bool {
 	if p.cfg.Proxies == nil {
-		writeErr(w, http.StatusNotImplemented, "proxy pool not available")
+		writeAgentErr(w, http.StatusNotImplemented, "proxy pool not available")
 		return false
 	}
 	return true
@@ -274,7 +305,7 @@ func (p *Panel) agentStatus(w http.ResponseWriter, r *http.Request) {
 			"warnings": v.Warnings,
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeAgentJSON(w, http.StatusOK, resp)
 }
 
 func agentFilterMatch(acc agentAccount, filters []string) bool {
@@ -408,7 +439,7 @@ func (p *Panel) agentAccountsList(w http.ResponseWriter, r *http.Request) {
 	if end > total {
 		end = total
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "rows": rows[start:end], "total": total, "page": page, "limit": limit,
 	})
 }
@@ -417,11 +448,11 @@ func (p *Panel) agentAccountGet(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
 	acc, ok := p.agentAccount(uid)
 	if !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	st, _ := p.cfg.Pool.Status(uid)
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "account": acc, "quota": agentQuotaFrom(st),
 	})
 }
@@ -449,19 +480,19 @@ func (p *Panel) agentBalance(uid string) (agentAccount, agentQuota, error) {
 func (p *Panel) agentAccountQuota(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
 	if _, ok := p.cfg.Pool.Status(uid); !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	acc, quota, err := p.agentBalance(uid)
 	if err != nil {
 		if errors.Is(err, errAccountNotFound) {
-			writeErr(w, http.StatusNotFound, "account not found")
+			writeAgentErr(w, http.StatusNotFound, "account not found")
 		} else {
-			writeErr(w, http.StatusBadGateway, "user resource: "+err.Error())
+			writeAgentErr(w, http.StatusBadGateway, "user resource: "+err.Error())
 		}
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "alive": true, "account": acc, "quota": quota,
 	})
 }
@@ -501,7 +532,7 @@ func (p *Panel) agentCheckResult(ctx context.Context, uid string, liveness bool,
 func (p *Panel) agentAccountCheck(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
 	if _, ok := p.cfg.Pool.Status(uid); !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	var in struct {
@@ -509,14 +540,14 @@ func (p *Panel) agentAccountCheck(w http.ResponseWriter, r *http.Request) {
 		Model    string `json:"model"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	if in.Liveness && p.cfg.Scheduler == nil {
-		writeErr(w, http.StatusNotImplemented, "scheduler not available")
+		writeAgentErr(w, http.StatusNotImplemented, "scheduler not available")
 		return
 	}
-	writeJSON(w, http.StatusOK, p.agentCheckResult(context.WithoutCancel(r.Context()), uid, in.Liveness, in.Model))
+	writeAgentJSON(w, http.StatusOK, p.agentCheckResult(context.WithoutCancel(r.Context()), uid, in.Liveness, in.Model))
 }
 
 func (p *Panel) agentAccountsCheckBatch(w http.ResponseWriter, r *http.Request) {
@@ -528,11 +559,11 @@ func (p *Panel) agentAccountsCheckBatch(w http.ResponseWriter, r *http.Request) 
 		Model    string   `json:"model"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	if in.Liveness && p.cfg.Scheduler == nil {
-		writeErr(w, http.StatusNotImplemented, "scheduler not available")
+		writeAgentErr(w, http.StatusNotImplemented, "scheduler not available")
 		return
 	}
 	uids := in.UIDs
@@ -546,7 +577,7 @@ func (p *Panel) agentAccountsCheckBatch(w http.ResponseWriter, r *http.Request) 
 		}
 	}
 	if len(uids) == 0 {
-		writeErr(w, http.StatusBadRequest, "uids or all is required")
+		writeAgentErr(w, http.StatusBadRequest, "uids or all is required")
 		return
 	}
 	ctx := context.WithoutCancel(r.Context())
@@ -563,33 +594,33 @@ func (p *Panel) agentAccountsCheckBatch(w http.ResponseWriter, r *http.Request) 
 		}(i, uid)
 	}
 	wg.Wait()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "results": results})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "results": results})
 }
 
 func (p *Panel) agentAccountLiveness(w http.ResponseWriter, r *http.Request) {
 	uid := r.PathValue("uid")
 	if _, ok := p.cfg.Pool.Status(uid); !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	if p.cfg.Scheduler == nil {
-		writeErr(w, http.StatusNotImplemented, "scheduler not available")
+		writeAgentErr(w, http.StatusNotImplemented, "scheduler not available")
 		return
 	}
 	var in struct {
 		Model string `json:"model"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	res, reply, err := p.cfg.Scheduler.TestAccount(context.WithoutCancel(r.Context()), uid, strings.TrimSpace(in.Model))
 	if err != nil {
-		writeErr(w, http.StatusUnprocessableEntity, err.Error())
+		writeAgentErr(w, http.StatusUnprocessableEntity, err.Error())
 		return
 	}
 	acc, _ := p.agentAccount(uid)
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "result": res, "reply": reply, "account": acc,
 	})
 }
@@ -664,26 +695,26 @@ func (p *Panel) agentAccountSetProxy(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	if _, ok := p.cfg.Pool.Status(uid); !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	var in agentProxyBindBody
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	target, status, msg := p.agentBindTarget(in)
 	if msg != "" {
-		writeErr(w, status, msg)
+		writeAgentErr(w, status, msg)
 		return
 	}
 	res, err := p.cfg.Proxies.Bind([]string{uid}, target)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
 	acc, _ := p.agentAccount(uid)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res[0], "account": acc})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res[0], "account": acc})
 }
 
 func (p *Panel) agentAccountDeleteProxy(w http.ResponseWriter, r *http.Request) {
@@ -692,16 +723,16 @@ func (p *Panel) agentAccountDeleteProxy(w http.ResponseWriter, r *http.Request) 
 		return
 	}
 	if _, ok := p.cfg.Pool.Status(uid); !ok {
-		writeErr(w, http.StatusNotFound, "account not found")
+		writeAgentErr(w, http.StatusNotFound, "account not found")
 		return
 	}
 	res, err := p.cfg.Proxies.Bind([]string{uid}, proxies.BindTarget{Unbind: true})
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
 	acc, _ := p.agentAccount(uid)
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res[0], "account": acc})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "result": res[0], "account": acc})
 }
 
 func (p *Panel) agentProxiesList(w http.ResponseWriter, r *http.Request) {
@@ -709,7 +740,7 @@ func (p *Panel) agentProxiesList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := p.cfg.Proxies.View()
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "settings": v.Settings, "pools": v.Pools, "proxies": v.Proxies,
 		"default_exit": v.DefaultExit, "warnings": v.Warnings,
 	})
@@ -729,7 +760,7 @@ func (p *Panel) agentProxyAdd(w http.ResponseWriter, r *http.Request) {
 		Text      string     `json:"text"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	text := strings.TrimSpace(in.Text)
@@ -739,7 +770,7 @@ func (p *Panel) agentProxyAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	if text == "" {
 		if rawURL == "" {
-			writeErr(w, http.StatusBadRequest, "url or text is required")
+			writeAgentErr(w, http.StatusBadRequest, "url or text is required")
 			return
 		}
 		text = rawURL
@@ -753,7 +784,7 @@ func (p *Panel) agentProxyAdd(w http.ResponseWriter, r *http.Request) {
 		if len(view.Pools) == 1 {
 			pool = view.Pools[0].ID
 		} else {
-			writeErr(w, http.StatusBadRequest, "pool is required")
+			writeAgentErr(w, http.StatusBadRequest, "pool is required")
 			return
 		}
 	}
@@ -766,7 +797,7 @@ func (p *Panel) agentProxyAdd(w http.ResponseWriter, r *http.Request) {
 	}
 	res, err := p.cfg.Proxies.Import(text, scheme, pool, in.ExpiresAt)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
 	resp := map[string]any{
@@ -778,7 +809,7 @@ func (p *Panel) agentProxyAdd(w http.ResponseWriter, r *http.Request) {
 			resp["url"] = pv.URL
 		}
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeAgentJSON(w, http.StatusOK, resp)
 }
 
 func (p *Panel) agentProxiesAssign(w http.ResponseWriter, r *http.Request) {
@@ -794,14 +825,14 @@ func (p *Panel) agentProxiesAssign(w http.ResponseWriter, r *http.Request) {
 		Proxy   string   `json:"proxy"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	target, status, msg := p.agentBindTarget(agentProxyBindBody{
 		Pool: in.Pool, PoolID: in.PoolID, ProxyID: in.ProxyID, Proxy: in.Proxy,
 	})
 	if msg != "" {
-		writeErr(w, status, msg)
+		writeAgentErr(w, status, msg)
 		return
 	}
 	uids := in.UIDs
@@ -817,13 +848,13 @@ func (p *Panel) agentProxiesAssign(w http.ResponseWriter, r *http.Request) {
 	}
 	for _, uid := range uids {
 		if _, ok := p.cfg.Pool.Status(uid); !ok {
-			writeErr(w, http.StatusNotFound, "account not found: "+uid)
+			writeAgentErr(w, http.StatusNotFound, "account not found: "+uid)
 			return
 		}
 	}
 	res, err := p.cfg.Proxies.Bind(uids, target)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
 	assigned, skipped := 0, 0
@@ -834,7 +865,7 @@ func (p *Panel) agentProxiesAssign(w http.ResponseWriter, r *http.Request) {
 			assigned++
 		}
 	}
-	writeJSON(w, http.StatusOK, map[string]any{
+	writeAgentJSON(w, http.StatusOK, map[string]any{
 		"ok": true, "assigned": assigned, "skipped": skipped, "results": res,
 	})
 }
@@ -848,7 +879,7 @@ func (p *Panel) agentProxiesRebalance(w http.ResponseWriter, r *http.Request) {
 		PoolID string `json:"pool_id"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	pool := strings.TrimSpace(in.Pool)
@@ -856,20 +887,20 @@ func (p *Panel) agentProxiesRebalance(w http.ResponseWriter, r *http.Request) {
 		pool = strings.TrimSpace(in.PoolID)
 	}
 	if pool == "" {
-		writeErr(w, http.StatusBadRequest, "pool is required")
+		writeAgentErr(w, http.StatusBadRequest, "pool is required")
 		return
 	}
 	id := p.cfg.Proxies.PoolByName(pool)
 	if id == "" {
-		writeErr(w, http.StatusNotFound, "pool not found")
+		writeAgentErr(w, http.StatusNotFound, "pool not found")
 		return
 	}
 	n, err := p.cfg.Proxies.Rebalance(id)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "moved": n})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "moved": n})
 }
 
 func (p *Panel) agentProxyAccounts(w http.ResponseWriter, r *http.Request) {
@@ -878,7 +909,7 @@ func (p *Panel) agentProxyAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 	id := p.agentProxyID(r.PathValue("id"))
 	if id == "" {
-		writeErr(w, http.StatusNotFound, "proxy not found")
+		writeAgentErr(w, http.StatusNotFound, "proxy not found")
 		return
 	}
 	var in struct {
@@ -886,7 +917,7 @@ func (p *Panel) agentProxyAccounts(w http.ResponseWriter, r *http.Request) {
 		IDs  []string `json:"ids"`
 	}
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	uids := in.UIDs
@@ -894,21 +925,21 @@ func (p *Panel) agentProxyAccounts(w http.ResponseWriter, r *http.Request) {
 		uids = in.IDs
 	}
 	if len(uids) == 0 {
-		writeErr(w, http.StatusBadRequest, "uids is required")
+		writeAgentErr(w, http.StatusBadRequest, "uids is required")
 		return
 	}
 	for _, uid := range uids {
 		if _, ok := p.cfg.Pool.Status(uid); !ok {
-			writeErr(w, http.StatusNotFound, "account not found: "+uid)
+			writeAgentErr(w, http.StatusNotFound, "account not found: "+uid)
 			return
 		}
 	}
 	res, err := p.cfg.Proxies.Bind(uids, proxies.BindTarget{Proxy: id})
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "proxy_id": id, "results": res})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "proxy_id": id, "results": res})
 }
 
 func (p *Panel) agentProxyTest(w http.ResponseWriter, r *http.Request) {
@@ -917,13 +948,13 @@ func (p *Panel) agentProxyTest(w http.ResponseWriter, r *http.Request) {
 	}
 	id := p.agentProxyID(r.PathValue("id"))
 	if id == "" {
-		writeErr(w, http.StatusNotFound, "proxy not found")
+		writeAgentErr(w, http.StatusNotFound, "proxy not found")
 		return
 	}
 	ctx, cancel := context.WithTimeout(context.WithoutCancel(r.Context()), proxyTestTimeout)
 	defer cancel()
 	if err := p.cfg.Proxies.TestNow(ctx, id); err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
 	resp := map[string]any{"ok": true, "id": id}
@@ -931,7 +962,7 @@ func (p *Panel) agentProxyTest(w http.ResponseWriter, r *http.Request) {
 		resp["proxy"] = pv
 		resp["url"] = pv.URL
 	}
-	writeJSON(w, http.StatusOK, resp)
+	writeAgentJSON(w, http.StatusOK, resp)
 }
 
 func (p *Panel) agentProxyDelete(w http.ResponseWriter, r *http.Request) {
@@ -940,15 +971,15 @@ func (p *Panel) agentProxyDelete(w http.ResponseWriter, r *http.Request) {
 	}
 	id := p.agentProxyID(r.PathValue("id"))
 	if id == "" {
-		writeErr(w, http.StatusNotFound, "proxy not found")
+		writeAgentErr(w, http.StatusNotFound, "proxy not found")
 		return
 	}
 	n, err := p.cfg.Proxies.DeleteProxies([]string{id})
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": n})
 }
 
 func (p *Panel) agentPoolsList(w http.ResponseWriter, r *http.Request) {
@@ -956,7 +987,7 @@ func (p *Panel) agentPoolsList(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	v := p.cfg.Proxies.View()
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "pools": v.Pools, "settings": v.Settings})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "pools": v.Pools, "settings": v.Settings})
 }
 
 func (p *Panel) agentPoolCreate(w http.ResponseWriter, r *http.Request) {
@@ -965,15 +996,15 @@ func (p *Panel) agentPoolCreate(w http.ResponseWriter, r *http.Request) {
 	}
 	var in proxies.PoolInput
 	if err := decodeAgentJSON(r, &in); err != nil {
-		writeErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
 		return
 	}
 	id, err := p.cfg.Proxies.CreatePool(in)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "id": id})
 }
 
 func (p *Panel) agentPoolRebalance(w http.ResponseWriter, r *http.Request) {
@@ -982,26 +1013,130 @@ func (p *Panel) agentPoolRebalance(w http.ResponseWriter, r *http.Request) {
 	}
 	id := p.cfg.Proxies.PoolByName(r.PathValue("id"))
 	if id == "" {
-		writeErr(w, http.StatusNotFound, "pool not found")
+		writeAgentErr(w, http.StatusNotFound, "pool not found")
 		return
 	}
 	n, err := p.cfg.Proxies.Rebalance(id)
 	if err != nil {
-		writeProxyErr(w, err)
+		writeAgentProxyErr(w, err)
 		return
 	}
-	writeJSON(w, http.StatusOK, map[string]any{"ok": true, "moved": n})
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "moved": n})
+}
+
+// agentAccountDelete DELETE /agent/accounts/{uid}：把一个号从号池移除（出池 + 删凭证文件）。
+// 号占的代理位子会立刻补给等代理的号。凭证文件删不掉不算失败，原因放在 file_error。
+func (p *Panel) agentAccountDelete(w http.ResponseWriter, r *http.Request) {
+	uid := r.PathValue("uid")
+	if _, ok := p.cfg.Pool.Status(uid); !ok {
+		writeAgentErr(w, http.StatusNotFound, "account not found")
+		return
+	}
+	fileErr, err := p.doAccountAction("remove", uid)
+	if err != nil {
+		writeAgentErr(w, http.StatusNotFound, err.Error())
+		return
+	}
+	resp := map[string]any{"ok": true, "deleted": 1, "uid": uid}
+	if fileErr != "" {
+		resp["file_error"] = fileErr
+	}
+	writeAgentJSON(w, http.StatusOK, resp)
+}
+
+// agentAccountsDelete DELETE /agent/accounts：批量移除。Body（都可省）：
+//
+//	{"uids":["u1","u2"]}   指定号
+//	{"filter":"disabled"}  先按列表同一套 filter 筛，再全删（配合 uid 取并集）
+//	{"all":true}           池里全部号
+//
+// 逐号执行，一个号失败不影响其余的号，返回 {ok:成功个数, deleted, failed:[{uid,error}], file_errors:[{uid,error}]}。
+func (p *Panel) agentAccountsDelete(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		UIDs   []string `json:"uids"`
+		IDs    []string `json:"ids"`
+		Filter string   `json:"filter"`
+		All    bool     `json:"all"`
+	}
+	if err := decodeAgentJSON(r, &in); err != nil {
+		writeAgentErr(w, http.StatusBadRequest, "invalid json: "+err.Error())
+		return
+	}
+	uids := in.UIDs
+	if len(uids) == 0 {
+		uids = in.IDs
+	}
+	var filters []string
+	for _, f := range strings.Split(in.Filter, ",") {
+		if f = strings.ToLower(strings.TrimSpace(f)); f != "" {
+			filters = append(filters, f)
+		}
+	}
+	if in.All || len(filters) > 0 {
+		refs := p.agentProxyRefs()
+		for _, st := range p.cfg.Pool.List() {
+			ref, has := refs[st.UID]
+			if !agentFilterMatch(agentAccountFrom(st, ref, has), filters) {
+				continue
+			}
+			uids = append(uids, st.UID)
+		}
+	}
+	if len(uids) == 0 {
+		writeAgentErr(w, http.StatusBadRequest, "uids, filter or all is required")
+		return
+	}
+	seen := make(map[string]bool, len(uids))
+	var failed, fileErrs []map[string]any
+	deleted := 0
+	for _, uid := range uids {
+		if seen[uid] {
+			continue
+		}
+		seen[uid] = true
+		fileErr, err := p.doAccountAction("remove", uid)
+		switch {
+		case err != nil:
+			failed = append(failed, map[string]any{"uid": uid, "error": err.Error()})
+		case fileErr != "":
+			deleted++
+			fileErrs = append(fileErrs, map[string]any{"uid": uid, "error": fileErr})
+		default:
+			deleted++
+		}
+	}
+	writeAgentJSON(w, http.StatusOK, map[string]any{
+		"ok": deleted > 0, "deleted": deleted,
+		"failed": failed, "file_errors": fileErrs,
+	})
+}
+
+// agentPoolDelete DELETE /agent/pools/{id}：删池（池里还有代理时回 400）。
+func (p *Panel) agentPoolDelete(w http.ResponseWriter, r *http.Request) {
+	if !p.agentProxiesReady(w) {
+		return
+	}
+	id := p.cfg.Proxies.PoolByName(r.PathValue("id"))
+	if id == "" {
+		writeAgentErr(w, http.StatusNotFound, "pool not found")
+		return
+	}
+	if err := p.cfg.Proxies.DeletePool(id); err != nil {
+		writeAgentProxyErr(w, err)
+		return
+	}
+	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": 1, "id": id})
 }
 
 func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, agentBodyLimit))
 	if err != nil {
-		writeErr(w, http.StatusBadRequest, "read body: "+err.Error())
+		writeAgentErr(w, http.StatusBadRequest, "read body: "+err.Error())
 		return
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
-		writeErr(w, http.StatusBadRequest, "empty body")
+		writeAgentErr(w, http.StatusBadRequest, "empty body")
 		return
 	}
 	pool := strings.TrimSpace(r.URL.Query().Get("proxy_pool"))
@@ -1021,8 +1156,8 @@ func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
 	}
 	resp, status, msg := p.importAccountsRaw(raw, pool)
 	if msg != "" {
-		writeErr(w, status, msg)
+		writeAgentErr(w, status, msg)
 		return
 	}
-	writeJSON(w, status, resp)
+	writeAgentJSON(w, status, resp)
 }

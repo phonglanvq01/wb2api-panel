@@ -34,6 +34,25 @@ describe('backend message translation', () => {
     )
   })
 
+  it('translates proxy pool gate messages and wrapped proxy errors', () => {
+    useEnglish()
+    expect(translateServerText('等代理：池「wb」里没有可用的空位')).toBe(
+      'Waiting for a proxy: pool "wb" has no free slot',
+    )
+    expect(translateServerText('代理「x」已到期')).toBe('Proxy "x" has expired')
+    expect(translateServerText('代理 abc 不存在')).toBe('Proxy abc: Not found')
+  })
+
+  it('translates proxy parse errors', () => {
+    useEnglish()
+    expect(translateServerText('不支持的协议 ftp（只认 http、https、socks5、socks5h）')).toBe(
+      'Unsupported protocol ftp (only http, https, socks5, socks5h)',
+    )
+    expect(translateServerText('端口不对（要 1～65535 的数字）')).toBe(
+      'Invalid port (must be a number from 1 to 65535)',
+    )
+  })
+
   it('leaves messages untouched in Chinese mode', () => {
     delete (globalThis as { window?: unknown }).window
     expect(translateServerText('没有可用账号：请先在面板添加账号再查询')).toBe(

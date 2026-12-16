@@ -8,6 +8,19 @@
 
 条目按「新增 / 变更 / 弃用 / 移除 / 修复 / 安全」分组。面板的更新提醒读的就是这份文件，发版规则见[发版与版本号](releasing.md)。
 
+## [1.16.0-beta.17] - 2026-12-16
+
+预发布测试版（English UI fork），向下兼容 `1.16.0-beta.16`。
+
+### 新增
+
+- `/agent/*` 新增删除接口：`DELETE /agent/accounts/{uid}` 单号移除（出池、删凭证文件、释放代理位子）、`DELETE /agent/accounts` 批量移除（按 `uids` / `filter` / `all`）、`DELETE /agent/pools/{id}` 删池（池里还有代理时回 400）。删除原有 `DELETE /agent/proxies/{id}` 保留。
+
+### 变更
+
+- `/agent/*` 的响应文案统一为英文：新增 `internal/i18n`（由 `scripts/gen-i18n-go.mjs` 从 `web/src/lib/i18n-server.ts` 生成），`/agent/*` 的 JSON 与错误信息在序列化前先过一遍词典；改完词典执行 `node scripts/gen-i18n-go.mjs` 重新生成。
+- 面板英文化补上代理池相关文案：等代理、代理到期/连不上、代理地址解析错误、池与代理的重名/上限/删除限制等。
+
 ## [1.16.0-beta.16] - 2026-12-16
 
 预发布测试版（English UI fork），向下兼容 `1.16.0-beta.15`。本版合并上游 `v1.16.0-beta.15`，并保留本 fork 的英文界面与独立 `agent_api_key`。

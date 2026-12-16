@@ -9,6 +9,8 @@ import (
 	"encoding/json"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -331,4 +333,106 @@ func TestAgentCheckQuotaAndLiveness(t *testing.T) {
 	if rec := agentCall(t, p, http.MethodGet, "/agent/accounts/u1/quota", "", "x-api-key", "secret"); rec.Code != http.StatusBadGateway {
 		t.Fatalf("quota failure: HTTP %d", rec.Code)
 	}
+}
+
+// TestAgentDeleteAccountAndPool DELETE /agent/accounts/{uid}、DELETE /agent/accounts 与 DELETE /agent/pools/{id}。
+func TestAgentDeleteAccountAndPool(t *testing.T) {
+	t.Run("单号删除：出池、删文件、解代理绑定", func(t *testing.T) {
+		reg, _ := newProxyReg(t)
+		p, _ := newPanelFor(t, Config{AgentAPIKey: "secret", Proxies: reg})
+		proxyPool(t, reg, proxies.PoolInput{Name: "cn"})
+		a1 := proxyAcct(t, p, "u1", "cn")
+		proxyAcct(t, p, "u2", "cn")
+		path := filepath.Join(p.cfg.AuthDir, "workbuddy-u1.json")
+		if _, err := os.Stat(path); err != nil {
+			t.Fatalf("fixture auth file missing: %v", err)
+		}
+		_ = a1
+
+		rec := agentCall(t, p, http.MethodDelete, "/agent/accounts/u1", "", "x-api-key", "secret")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("delete account: HTTP %d %s", rec.Code, rec.Body)
+		}
+		out := agentDecode(t, rec)
+		if out["ok"] != true || out["deleted"] != float64(1) || out["uid"] != "u1" {
+			t.Fatalf("delete body: %v", out)
+		}
+		if _, ok := p.cfg.Pool.Status("u1"); ok {
+			t.Fatal("deleted account still in pool")
+		}
+		if _, err := os.Stat(path); !os.IsNotExist(err) {
+			t.Fatalf("auth file not removed: %v", err)
+		}
+		if !reg.Binding("u1").Empty() {
+			t.Fatalf("binding not cleared: %+v", reg.Binding("u1"))
+		}
+		if rec := agentCall(t, p, http.MethodDelete, "/agent/accounts/u1", "", "x-api-key", "secret"); rec.Code != http.StatusNotFound {
+			t.Fatalf("delete missing: HTTP %d", rec.Code)
+		}
+	})
+
+	t.Run("批量删除：uids 与 filter 并集，逐号报错", func(t *testing.T) {
+		p, _ := newPanelFor(t, Config{AgentAPIKey: "secret"})
+		for _, uid := range []string{"u1", "u2", "u3"} {
+			p.cfg.Pool.Add(taskTestAuth(uid, uid))
+		}
+		p.cfg.Pool.Disable("u2", "manual")
+
+		rec := agentCall(t, p, http.MethodDelete, "/agent/accounts", `{"uids":["u1","nope"],"filter":"disabled"}`, "x-api-key", "secret")
+		if rec.Code != http.StatusOK {
+			t.Fatalf("batch delete: HTTP %d %s", rec.Code, rec.Body)
+		}
+		out := agentDecode(t, rec)
+		if out["deleted"] != float64(2) {
+			t.Fatalf("deleted count: %v", out)
+		}
+		failed, _ := out["failed"].([]any)
+		if len(failed) != 1 || failed[0].(map[string]any)["uid"] != "nope" {
+			t.Fatalf("failed list: %v", out["failed"])
+		}
+		if _, ok := p.cfg.Pool.Status("u1"); ok {
+			t.Fatal("u1 still in pool")
+		}
+		if _, ok := p.cfg.Pool.Status("u2"); ok {
+			t.Fatal("filter-matched u2 still in pool")
+		}
+		if _, ok := p.cfg.Pool.Status("u3"); !ok {
+			t.Fatal("u3 should remain")
+		}
+
+		rec = agentCall(t, p, http.MethodDelete, "/agent/accounts", `{}`, "x-api-key", "secret")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("empty body: HTTP %d", rec.Code)
+		}
+		rec = agentCall(t, p, http.MethodDelete, "/agent/accounts", `{"all":true}`, "x-api-key", "secret")
+		if rec.Code != http.StatusOK || agentDecode(t, rec)["deleted"] != float64(1) {
+			t.Fatalf("delete all: HTTP %d %s", rec.Code, rec.Body)
+		}
+		if len(p.cfg.Pool.List()) != 0 {
+			t.Fatalf("pool not empty: %+v", p.cfg.Pool.List())
+		}
+	})
+
+	t.Run("删池：有代理时 400，空池删掉", func(t *testing.T) {
+		reg, _ := newProxyReg(t)
+		p, _ := newPanelFor(t, Config{AgentAPIKey: "secret", Proxies: reg})
+		poolID := proxyPool(t, reg, proxies.PoolInput{Name: "cn"})
+		proxyAdd(t, reg, poolID, "http://1.2.3.4:8080")
+
+		rec := agentCall(t, p, http.MethodDelete, "/agent/pools/cn", "", "x-api-key", "secret")
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("delete non-empty pool: HTTP %d %s", rec.Code, rec.Body)
+		}
+		emptyID := proxyPool(t, reg, proxies.PoolInput{Name: "empty"})
+		rec = agentCall(t, p, http.MethodDelete, "/agent/pools/empty", "", "x-api-key", "secret")
+		if rec.Code != http.StatusOK || agentDecode(t, rec)["deleted"] != float64(1) {
+			t.Fatalf("delete empty pool: HTTP %d %s", rec.Code, rec.Body)
+		}
+		if reg.PoolByName(emptyID) != "" || reg.PoolByName("empty") != "" {
+			t.Fatal("pool still exists")
+		}
+		if rec := agentCall(t, p, http.MethodDelete, "/agent/pools/nope", "", "x-api-key", "secret"); rec.Code != http.StatusNotFound {
+			t.Fatalf("delete missing pool: HTTP %d", rec.Code)
+		}
+	})
 }
