@@ -1,6 +1,6 @@
 # API 参考
 
-网关对外暴露 OpenAI 兼容接口、给 Claude Code 用的 Anthropic Messages 接口、给 Codex 用的 Responses 接口，以及几个运维端点。OpenAI 兼容客户端把 Base URL 设成 `http://<主机>:7863/v1`、API Key 填 `api_key` 或面板里建的[客户端密钥](#客户端密钥)即可；Claude Code、Codex 的接法见 README 的[接入客户端](../README.md#接入客户端)。
+网关对外暴露 OpenAI 兼容接口、给 Claude Code 用的 Anthropic Messages 接口、给 Codex 用的 Responses 接口，以及几个运维端点。OpenAI 兼容客户端把 Base URL 设成 `http://<主机>:7863/v1`、API Key 填 `api_key` 或面板里建的[客户端密钥](#客户端密钥)即可；Claude Code、Codex 的接法见 README 的[接入客户端](../README.zh.md#接入客户端)。
 
 - [端点](#端点)
 - [客户端密钥](#客户端密钥)
@@ -94,7 +94,7 @@ Trae／Qoder 对话会区分目录不匹配（404）、本地账号队满（429�
 
 - **Claude Code 的 WebSearch**：不用配。Claude Code 调 WebSearch 时另发一个 `/v1/messages` 子请求，声明 Anthropic 的服务端工具 `web_search_20250305`，用户消息是 `Perform a web search for the query: <搜索词>`，原本由 Anthropic 的模型调这个工具搜。上游的模型没有这个工具，网关认出这种子请求就不交给模型，直接搜，按 Anthropic 服务端搜索的形状回（`server_tool_use`、`web_search_tool_result`、`text` 三块，流式、非流式都支持），WebSearch 的 `allowed_domains`、`blocked_domains` 照传。只有同时满足「声明了 `web_search_` 开头的服务端工具」和「最后一条用户消息以那句话开头」才拦，客户端自己定义的 `web_search` 函数工具照常交给模型。2026-10-31 用 Claude Code 2.1.314 实测可用；
 - **`POST /v1/search/messages`**：同样是 Anthropic Messages 的形状，给直接调搜索的客户端（照原版保留）。`tools` 里要声明搜索工具（`type` 以 `web_search_` 开头，或 `type`、`name` 是 `web_search`），没声明回 400；搜索词取最后一条用户消息，带上面那句前缀的去掉；
-- **`/mcp`**：MCP 服务器（Streamable HTTP，无状态，回应直接是 JSON），只有一个工具 `web_search`：入参 `query`（至少 2 个字）、`allowed_domains`、`blocked_domains`、`freshness`（`d`、`d1`～`d30`、`m`、`m1`～`m12`、`y`、`y1`～`y5`，同官方），返回照官方 WebSearch 的写法列出的 Markdown 文字。给 Codex 这类能接 MCP 服务器的客户端用，接法见 README 的 [Codex](../README.md#codex)。只收 POST，GET、DELETE 回 405。2026-10-31 用 Codex 0.166.0 实测可用，模型看到的工具名是 `mcp__<服务器名>__web_search`。
+- **`/mcp`**：MCP 服务器（Streamable HTTP，无状态，回应直接是 JSON），只有一个工具 `web_search`：入参 `query`（至少 2 个字）、`allowed_domains`、`blocked_domains`、`freshness`（`d`、`d1`～`d30`、`m`、`m1`～`m12`、`y`、`y1`～`y5`，同官方），返回照官方 WebSearch 的写法列出的 Markdown 文字。给 Codex 这类能接 MCP 服务器的客户端用，接法见 README 的 [Codex](../README.zh.md#codex)。只收 POST，GET、DELETE 回 405。2026-10-31 用 Codex 0.166.0 实测可用，模型看到的工具名是 `mcp__<服务器名>__web_search`。
 
 三个入口的规则相同：
 

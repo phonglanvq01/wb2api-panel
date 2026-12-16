@@ -1,6 +1,6 @@
 # issue 处理
 
-写给维护者：issue 表单、标签、两个自动处理的 workflow 怎么配合，平时要手动做什么。提问的人看 README 的[反馈问题](../README.md#反馈问题)就够了。
+写给维护者：issue 表单、标签、两个自动处理的 workflow 怎么配合，平时要手动做什么。提问的人看 README 的[反馈问题](../README.zh.md#反馈问题)就够了。
 
 - [表单](#表单)
 - [标签](#标签)
@@ -79,6 +79,6 @@ GitHub 只拦空着的必填项，填了 `latest`、`无` 这类等于没填的�
 
 ## 改规则要动哪些地方
 
-- **问题反馈的必填项**：`.github/ISSUE_TEMPLATE/1-bug.yml` 和 `.github/scripts/issue-check.js` 的 `CHECKS` 一起改，检查按表单里的标题文字找对应的项，两边的标题要一字不差；再改 `issue-check.test.js` 和 README 的[反馈问题](../README.md#反馈问题)。测试命令：`node --test '.github/scripts/*.test.js'`（CI 的提交与仓库脚本检查也会跑）。
+- **问题反馈的必填项**：`.github/ISSUE_TEMPLATE/1-bug.yml` 和 `.github/scripts/issue-check.js` 的 `CHECKS` 一起改，检查按表单里的标题文字找对应的项，两边的标题要一字不差；再改 `issue-check.test.js` 和 README 的[反馈问题](../README.zh.md#反馈问题)。测试命令：`node --test '.github/scripts/*.test.js'`（CI 的提交与仓库脚本检查也会跑）。
 - **天数**：`issue-stale.yml` 的 `days-before-issue-stale`（打「即将关闭」）与 `days-before-issue-close`（再过几天关），两者相加是总天数；同步改两条留言、机器人评论里的「14 天」、两个标签的说明、README 和本文。
 - **标签名**：「待补充」「即将关闭」写在 `issue-check.js` 开头和 `issue-stale.yml` 里，改名要连仓库里的标签一起改。
