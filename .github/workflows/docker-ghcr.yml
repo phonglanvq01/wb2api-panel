@@ -17,7 +17,7 @@ on:
 
 env:
   REGISTRY: ghcr.io
-  # github.repository 自动小写化，得到 ghcr.io/phonglanvq01/workbuddy2api-panel
+  # github.repository 自动小写化，得到 ghcr.io/phonglanvq01/wb2api-panel
   IMAGE_NAME: ${{ github.repository }}
 
 jobs:

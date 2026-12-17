@@ -10,7 +10,7 @@
 set -euo pipefail
 
 HOME="${HOME:?HOME is not set; cannot determine the per-user install directory}"
-REPO="${WB2A_REPO:-phonglanvq01/workbuddy2api-panel}"
+REPO="${WB2A_REPO:-phonglanvq01/wb2api-panel}"
 VERSION="latest"
 INSTALL_DIR="${WB2A_INSTALL_DIR:-${XDG_DATA_HOME:-${HOME}/.local/share}/workbuddy2api}"
 USER_UNIT_DIR="${XDG_CONFIG_HOME:-${HOME}/.config}/systemd/user"
@@ -238,7 +238,7 @@ render_service() {
 
 [Unit]
 Description=WorkBuddy2API Panel gateway (user-level systemd)
-Documentation=https://github.com/phonglanvq01/workbuddy2api-panel
+Documentation=https://github.com/phonglanvq01/wb2api-panel
 After=network-online.target
 Wants=network-online.target
 

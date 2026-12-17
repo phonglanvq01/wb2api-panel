@@ -31,7 +31,7 @@ import { NAV_ICONS } from './navIcons'
 import { UpdateBadge, UpdateNotice, type ManualPanel } from './UpdateNotice'
 
 /** 本面板的源码仓库（侧栏底部的链接） */
-const REPO = { name: 'phonglanvq01/workbuddy2api-panel', url: 'https://github.com/phonglanvq01/workbuddy2api-panel' }
+const REPO = { name: 'phonglanvq01/wb2api-panel', url: 'https://github.com/phonglanvq01/wb2api-panel' }
 const SIDEBAR_MODES = ['expanded', 'collapsed'] as const
 
 export function Shell() {
@@ -241,9 +241,9 @@ function Sidebar({ collapsed, layoutPrefix, onNavigate, onClose, onShow }: {
               variant="secondary"
               aria-label={data ? `WorkBuddy2API v${data.version}（查看版本信息）` : 'WorkBuddy2API'}
               onPress={() => onShow('about')}
-              className="size-9 rounded-xl bg-accent-soft text-xs font-bold text-accent-soft-foreground"
+              className="size-9 overflow-hidden rounded-xl bg-accent-soft p-0"
             >
-              WB
+              <img src="/panel/favicon.svg" alt="" className="size-6" />
             </Button>
             <Tooltip.Content placement="right">
               {data ? `WorkBuddy2API · v${data.version}` : 'WorkBuddy2API'}
@@ -253,20 +253,23 @@ function Sidebar({ collapsed, layoutPrefix, onNavigate, onClose, onShow }: {
         </div>
       ) : (
         <div className="flex items-start justify-between gap-2 px-5 pb-3 pt-5">
-          <div className="min-w-0">
-            <div className="truncate font-semibold">WorkBuddy2API</div>
-            <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
-              {data
-                ? (
-                  <Tooltip delay={300}>
-                    <Button size="sm" variant="ghost" onPress={() => onShow('about')} className="-ms-1 h-auto min-w-0 px-1 py-0 text-xs font-normal text-muted hover:text-foreground">
-                      v{data.version}
-                    </Button>
-                    <Tooltip.Content>版本信息</Tooltip.Content>
-                  </Tooltip>
-                )
-                : '控制台'}
-              <UpdateBadge onPress={() => onShow('update')} />
+          <div className="flex min-w-0 items-center gap-2">
+            <img src="/panel/favicon.svg" alt="" className="size-7 shrink-0" />
+            <div className="min-w-0">
+              <div className="truncate font-semibold">WorkBuddy2API</div>
+              <div className="mt-0.5 flex flex-wrap items-center gap-1.5 text-xs text-muted">
+                {data
+                  ? (
+                    <Tooltip delay={300}>
+                      <Button size="sm" variant="ghost" onPress={() => onShow('about')} className="-ms-1 h-auto min-w-0 px-1 py-0 text-xs font-normal text-muted hover:text-foreground">
+                        v{data.version}
+                      </Button>
+                      <Tooltip.Content>版本信息</Tooltip.Content>
+                    </Tooltip>
+                  )
+                  : '控制台'}
+                <UpdateBadge onPress={() => onShow('update')} />
+              </div>
             </div>
           </div>
           {onClose && (

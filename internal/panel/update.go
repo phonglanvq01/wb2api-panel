@@ -30,8 +30,8 @@ import (
 )
 
 const (
-	defaultUpdateURL = "https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/docs/CHANGELOG.md"
-	releaseTagURL    = "https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/v"
+	defaultUpdateURL = "https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/docs/CHANGELOG.md"
+	releaseTagURL    = "https://github.com/phonglanvq01/wb2api-panel/releases/tag/v"
 	updateInterval   = 6 * time.Hour
 	updateTimeout    = 15 * time.Second
 	updateMaxBytes   = 1 << 20

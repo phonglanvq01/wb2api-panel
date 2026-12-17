@@ -156,7 +156,7 @@ curl -s -X POST "$POOL/agent/accounts/<uid>/liveness" \
 ```json
 {
   "ok": true,
-  "version": "1.16.0-beta.18",
+  "version": "1.16.0-beta.19",
   "uptime_sec": 123,
   "auth_required": true,
   "accounts": {

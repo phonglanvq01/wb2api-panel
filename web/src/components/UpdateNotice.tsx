@@ -25,7 +25,7 @@ import type { Release, SelfUpdatePhase, SelfUpdateStatus, UpdateChannel, Version
 import { BusyButton } from './Feedback'
 import { useConfirm } from './useConfirm'
 
-const DOCS_URL = 'https://github.com/phonglanvq01/workbuddy2api-panel/blob/main/docs/'
+const DOCS_URL = 'https://github.com/phonglanvq01/wb2api-panel/blob/main/docs/'
 const CHANGELOG_URL = DOCS_URL + 'CHANGELOG.md'
 const UPGRADE_DOC_URL = DOCS_URL + 'deployment.md#升级备份与停机'
 /** 正文里的链接：带常驻下划线，和普通文字区分开 */
@@ -389,7 +389,7 @@ function AboutModal({ open, onClose, data, onShowUpdate, onRollback }: {
           <ExtLink href={LICENSE_URL}>AGPL-3.0-only</ExtLink>，附<ExtLink href={NOTICE_URL}>署名条款</ExtLink>
         </dd>
         <dt className="text-muted">源码</dt>
-        <dd><ExtLink href={REPO_URL}>phonglanvq01/workbuddy2api-panel</ExtLink></dd>
+        <dd><ExtLink href={REPO_URL}>phonglanvq01/wb2api-panel</ExtLink></dd>
         <dt className="text-muted">修改版</dt>
         <dd>{t('基于原版 {0} 修改（English UI fork）', 'yreidev/workbuddy2api-panel')}</dd>
       </dl>
@@ -580,7 +580,7 @@ function UpgradeSteps({ su, latest }: { su?: SelfUpdateStatus; latest?: string }
       {su && !su.supported && <p className="text-muted">一键更新不可用：{su.reason}</p>}
       <p>
         <span className="text-muted">docker run：</span>
-        先 <Code>docker pull ghcr.io/phonglanvq01/workbuddy2api-panel:{imageTag}</Code>，
+        先 <Code>docker pull ghcr.io/phonglanvq01/wb2api-panel:{imageTag}</Code>，
         {pre ? <>删掉旧容器后将镜像标签改为 <Code>:{imageTag}</Code> 重新 <Code>docker run</Code></>
           : <>删掉旧容器后按原来的参数重新 <Code>docker run</Code></>}
       </p>

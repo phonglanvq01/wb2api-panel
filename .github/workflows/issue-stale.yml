@@ -13,7 +13,7 @@ permissions:
 
 jobs:
   stale:
-    if: github.repository == 'phonglanvq01/workbuddy2api-panel'
+    if: github.repository == 'phonglanvq01/wb2api-panel'
     runs-on: ubuntu-latest
     steps:
       - uses: actions/stale@v11

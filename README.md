@@ -10,17 +10,17 @@ English · [简体中文](README.zh.md)
 
 **English UI fork:** switch between English and Chinese with the language button in the panel header (English is selected automatically unless the browser language is Chinese).
 
-**Install without Docker (user-level systemd, no sudo):** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh | bash` — installs to `~/.local/share/workbuddy2api` and writes `~/.config/systemd/user/workbuddy2api.service`. See [docs/deployment.md](docs/deployment.md).
+**Install without Docker (user-level systemd, no sudo):** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/scripts/install-linux.sh | bash` — installs to `~/.local/share/workbuddy2api` and writes `~/.config/systemd/user/workbuddy2api.service`. See [docs/deployment.md](docs/deployment.md).
 
 **Turn your Tencent WorkBuddy accounts into an OpenAI-compatible API that Claude Code and Codex can use directly, with outbound requests aligned to the official client item by item**
 
 Claude Code / Codex native entry points · model routing · headers aligned to official desktop 5.13.1 · automatic primary/backup endpoint and HTTPDNS failover · mainland and international realms in one pool · Claude for enterprise accounts · fully automated credit tasks · one-click panel update
 
-[![Build](https://img.shields.io/github/actions/workflow/status/phonglanvq01/workbuddy2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/workbuddy2api-panel/actions/workflows/main-release.yml)
-[![Release](https://img.shields.io/github/v/release/phonglanvq01/workbuddy2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/latest)
+[![Build](https://img.shields.io/github/actions/workflow/status/phonglanvq01/wb2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/wb2api-panel/actions/workflows/main-release.yml)
+[![Release](https://img.shields.io/github/v/release/phonglanvq01/wb2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/wb2api-panel/releases/latest)
 [![Coverage](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#build-from-source)
-[![Docker image](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/workbuddy2api-panel/pkgs/container/workbuddy2api-panel)
-[![Latest build](https://img.shields.io/badge/download-latest%20build-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest)
+[![Docker image](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/wb2api-panel/pkgs/container/wb2api-panel)
+[![Latest build](https://img.shields.io/badge/download-latest%20build-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![OpenAI compatible](https://img.shields.io/badge/API-OpenAI%20compatible-412991?style=flat-square)](docs/api.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square)](LICENSE)
@@ -122,7 +122,7 @@ mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
 docker run -d --name workbuddy2api --restart unless-stopped \
   --user "$(id -u):$(id -g)" -p 7863:7863 -e TZ=Asia/Shanghai \
   -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/phonglanvq01/workbuddy2api-panel:latest
+  ghcr.io/phonglanvq01/wb2api-panel:latest
 ```
 
 The first start creates `data/config.json` with a random `api_key`. Inspect it with `grep api_key data/config.json`: the file stores only a SHA-256 hash, while the plaintext value is printed once in the first-start log. If you lose it, set a new one in the panel.
@@ -132,7 +132,7 @@ The first start creates `data/config.json` with a random `api_key`. Inspect it w
 **3. Connect a client:** set the base URL to `http://localhost:7863/v1` and the API key to the key above. See the next section.
 
 > [!TIP]
-> No Docker? On Linux servers use the [one-line install script (systemd)](docs/deployment.md), or download the package for your platform (Windows / Linux / macOS) from the [latest build](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest) and run `wb2api` after extracting. Docker Compose, building from source, upgrades and backups are covered in [Deployment and operations](docs/deployment.md).
+> No Docker? On Linux servers use the [one-line install script (systemd)](docs/deployment.md), or download the package for your platform (Windows / Linux / macOS) from the [latest build](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest) and run `wb2api` after extracting. Docker Compose, building from source, upgrades and backups are covered in [Deployment and operations](docs/deployment.md).
 
 ## Client setup
 
@@ -265,7 +265,7 @@ flowchart LR
 
 ## Feedback
 
-Open an [issue](https://github.com/phonglanvq01/workbuddy2api-panel/issues/new/choose) and choose "Bug report", "Feature request" or "Usage help". A bug report needs the full version number including any pre-release suffix, the deployment method, the platform and account type involved, plus the exact error text and runtime logs (as text, not just screenshots; when the whole panel errors out, click "Copy error information" on the error page). Missing details get a bot reminder and a "needs info" label; issues are closed automatically after 14 days without the requested details and reopen automatically once you reply with them. Redact tokens, cookies, phone numbers, email addresses and IPs before posting.
+Open an [issue](https://github.com/phonglanvq01/wb2api-panel/issues/new/choose) and choose "Bug report", "Feature request" or "Usage help". A bug report needs the full version number including any pre-release suffix, the deployment method, the platform and account type involved, plus the exact error text and runtime logs (as text, not just screenshots; when the whole panel errors out, click "Copy error information" on the error page). Missing details get a bot reminder and a "needs info" label; issues are closed automatically after 14 days without the requested details and reopen automatically once you reply with them. Redact tokens, cookies, phone numbers, email addresses and IPs before posting.
 
 ## Acknowledgements
 

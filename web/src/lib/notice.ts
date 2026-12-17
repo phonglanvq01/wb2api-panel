@@ -6,9 +6,9 @@
 // 条款原文在仓库的 LICENSE、NOTICE。
 
 // 指向本分支（fork）自己的仓库，许可与出处链接和控制台声明都跟这里走
-export const REPO_URL = 'https://github.com/phonglanvq01/workbuddy2api-panel'
+export const REPO_URL = 'https://github.com/phonglanvq01/wb2api-panel'
 // 为兼容其他文件的导入保留 FORK_URL；既然 REPO_URL 已指向 fork，两者现在相同
-export const FORK_URL = 'https://github.com/phonglanvq01/workbuddy2api-panel'
+export const FORK_URL = 'https://github.com/phonglanvq01/wb2api-panel'
 export const LICENSE_URL = REPO_URL + '/blob/main/LICENSE'
 export const NOTICE_URL = REPO_URL + '/blob/main/NOTICE'
 export const UPSTREAMS = [

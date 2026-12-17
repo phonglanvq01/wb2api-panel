@@ -5,7 +5,7 @@ body:
   - type: markdown
     attributes:
       value: |
-        先在 [issue](https://github.com/phonglanvq01/workbuddy2api-panel/issues?q=is%3Aissue) 里搜一下（已关闭的也搜），再看看[常见问题](https://github.com/phonglanvq01/workbuddy2api-panel/blob/main/docs/faq.md)。
+        先在 [issue](https://github.com/phonglanvq01/wb2api-panel/issues?q=is%3Aissue) 里搜一下（已关闭的也搜），再看看[常见问题](https://github.com/phonglanvq01/wb2api-panel/blob/main/docs/faq.md)。
 
         下面的版本号、部署方式、账号类型、报错原文都是必填的：缺了查不了，机器人会留言提醒补充，14 天没补会自动关闭。
 

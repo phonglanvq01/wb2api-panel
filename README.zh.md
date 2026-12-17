@@ -10,17 +10,17 @@
 
 **英文界面分支：** 面板右上角的语言按钮可在 English / 中文之间切换（浏览器语言不是中文时默认英文）。
 
-**不用 Docker 安装（用户级 systemd，无需 sudo）：** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/workbuddy2api-panel/main/scripts/install-linux.sh | bash` — 装到 `~/.local/share/workbuddy2api`，写入 `~/.config/systemd/user/workbuddy2api.service`。详见 [docs/deployment.md](docs/deployment.md)。
+**不用 Docker 安装（用户级 systemd，无需 sudo）：** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/scripts/install-linux.sh | bash` — 装到 `~/.local/share/workbuddy2api`，写入 `~/.config/systemd/user/workbuddy2api.service`。详见 [docs/deployment.md](docs/deployment.md)。
 
 **把腾讯 WorkBuddy 账号变成 OpenAI 兼容 API，Claude Code、Codex 直接接入，出站请求照官方客户端逐项对齐**
 
 Claude Code / Codex 直连 · 模型路由 · 请求头对齐官方桌面端 5.13.1 · 主备入口与 HTTPDNS 自动切换 · 国内 / 国际双域合池 · 企业号用上 Claude · 积分任务全自动 · 面板一键更新
 
-[![构建](https://img.shields.io/github/actions/workflow/status/phonglanvq01/workbuddy2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/workbuddy2api-panel/actions/workflows/main-release.yml)
-[![版本](https://img.shields.io/github/v/release/phonglanvq01/workbuddy2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/latest)
+[![构建](https://img.shields.io/github/actions/workflow/status/phonglanvq01/wb2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/wb2api-panel/actions/workflows/main-release.yml)
+[![版本](https://img.shields.io/github/v/release/phonglanvq01/wb2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/wb2api-panel/releases/latest)
 [![测试覆盖率](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#从源码构建)
-[![Docker 镜像](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/workbuddy2api-panel/pkgs/container/workbuddy2api-panel)
-[![下载最新构建](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E6%9E%84%E5%BB%BA-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest)
+[![Docker 镜像](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/wb2api-panel/pkgs/container/wb2api-panel)
+[![下载最新构建](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E6%9E%84%E5%BB%BA-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![OpenAI 兼容](https://img.shields.io/badge/API-OpenAI%20%E5%85%BC%E5%AE%B9-412991?style=flat-square)](docs/api.md)
 [![License](https://img.shields.io/badge/License-AGPL--3.0-blue?style=flat-square)](LICENSE)
@@ -122,7 +122,7 @@ mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
 docker run -d --name workbuddy2api --restart unless-stopped \
   --user "$(id -u):$(id -g)" -p 7863:7863 -e TZ=Asia/Shanghai \
   -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/phonglanvq01/workbuddy2api-panel:latest
+  ghcr.io/phonglanvq01/wb2api-panel:latest
 ```
 
 首次启动会生成 `data/config.json`，`api_key` 是随机值，用 `grep api_key data/config.json` 查看（配置文件里保存的是 SHA-256 哈希，明文只在首次启动日志里打印一次；忘了可在面板里重设）。
@@ -132,7 +132,7 @@ docker run -d --name workbuddy2api --restart unless-stopped \
 **3. 接入客户端**：Base URL 填 `http://localhost:7863/v1`，API Key 填上面的密钥，见下一节。
 
 > [!TIP]
-> 不用 Docker？Linux 服务器可用[一键安装脚本（systemd）](docs/deployment.md#linux-一键安装systemd)，或到[最新构建](https://github.com/phonglanvq01/workbuddy2api-panel/releases/tag/latest)下载对应平台的包（Windows / Linux / macOS），解压后直接运行 `wb2api`。Docker Compose、源码构建、升级与备份见[部署与运维](docs/deployment.md)。
+> 不用 Docker？Linux 服务器可用[一键安装脚本（systemd）](docs/deployment.md#linux-一键安装systemd)，或到[最新构建](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)下载对应平台的包（Windows / Linux / macOS），解压后直接运行 `wb2api`。Docker Compose、源码构建、升级与备份见[部署与运维](docs/deployment.md)。
 
 ## 接入客户端
 
@@ -265,7 +265,7 @@ flowchart LR
 
 ## 反馈问题
 
-在 [issue](https://github.com/phonglanvq01/workbuddy2api-panel/issues/new/choose) 里选「问题反馈」「功能建议」或「使用求助」填表。问题反馈要填包含预发布后缀的完整版本号、部署方式、出问题的平台和账号类型，并贴报错原文和运行日志（文字，不要只发截图；面板整页出错时点出错页上的「复制错误信息」）；缺了机器人会留言提醒、打上「待补充」，14 天没补充自动关闭，之后补上信息回复一下会自动重新打开。贴出来之前先把 token、Cookie、手机号、邮箱、IP 打码。
+在 [issue](https://github.com/phonglanvq01/wb2api-panel/issues/new/choose) 里选「问题反馈」「功能建议」或「使用求助」填表。问题反馈要填包含预发布后缀的完整版本号、部署方式、出问题的平台和账号类型，并贴报错原文和运行日志（文字，不要只发截图；面板整页出错时点出错页上的「复制错误信息」）；缺了机器人会留言提醒、打上「待补充」，14 天没补充自动关闭，之后补上信息回复一下会自动重新打开。贴出来之前先把 token、Cookie、手机号、邮箱、IP 打码。
 
 ## 致谢
 
