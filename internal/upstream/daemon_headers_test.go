@@ -13,15 +13,28 @@ import (
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
 )
 
-// hex32 官方 X-Request-ID 的形状：去掉横线的 UUID。
+// hex32 形状：32 位小写十六进制。
 var hex32 = regexp.MustCompile(`^[0-9a-f]{32}$`)
 
-// wantRequestID 请求框架给每个请求补的 X-Request-ID：32 位十六进制，每次新生成。
+// uuidV4Hex32 官方请求框架 X-Request-ID 的形状：crypto.randomUUID() 去连字符（第 13 位 4、第 17 位 8～b）。
+var uuidV4Hex32 = regexp.MustCompile(`^[0-9a-f]{12}4[0-9a-f]{3}[89ab][0-9a-f]{15}$`)
+
+// wantRequestID 随机 16 字节十六进制的 X-Request-ID（AuthService / 容量排队），每次新生成。
 func wantRequestID(t *testing.T, h http.Header, prev string) string {
 	t.Helper()
 	id := h.Get("X-Request-ID")
 	if !hex32.MatchString(id) || id == prev {
 		t.Errorf("X-Request-ID = %q，应为每次新生成的 32 位十六进制（上一次 %q）", id, prev)
+	}
+	return id
+}
+
+// wantUUIDv4RequestID 请求框架的 X-Request-ID：去掉横线的 UUID v4（第 13 位 4、第 17 位 8～b），每次新生成。
+func wantUUIDv4RequestID(t *testing.T, h http.Header, prev string) string {
+	t.Helper()
+	id := h.Get("X-Request-ID")
+	if !uuidV4Hex32.MatchString(id) || id == prev {
+		t.Errorf("X-Request-ID = %q，应为每次新生成的 UUID v4 去连字符形状（上一次 %q）", id, prev)
 	}
 	return id
 }
@@ -51,9 +64,9 @@ func TestBillingHeadersOfficialShape(t *testing.T) {
 		ent, ctype     string
 		cliVer, cliPrd string
 	}{
-		{"国内版个人号 POST", http.MethodPost, cnAuth(), "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0", "www.codebuddy.cn", "", "application/json", "5.13.1", "WorkBuddy"},
-		{"国内版企业号 POST", http.MethodPost, cnEnt, "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0", "www.codebuddy.cn", "corp-cn", "application/json", "5.13.1", "WorkBuddy"},
-		{"国际版个人号 GET", http.MethodGet, globalAuth(), "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0", "www.workbuddy.ai", "", "", "5.12.5", "workbuddy-ai"},
+		{"国内版个人号 POST", http.MethodPost, cnAuth(), "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0", "www.codebuddy.cn", "", "application/json", "5.13.2", "WorkBuddy"},
+		{"国内版企业号 POST", http.MethodPost, cnEnt, "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0", "www.codebuddy.cn", "corp-cn", "application/json", "5.13.2", "WorkBuddy"},
+		{"国际版个人号 GET", http.MethodGet, globalAuth(), "workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0", "www.workbuddy.ai", "", "", "5.13.4", "workbuddy-ai"},
 	}
 	prevID := ""
 	for _, tc := range cases {
@@ -76,12 +89,22 @@ func TestBillingHeadersOfficialShape(t *testing.T) {
 				"X-Client-Version":  tc.cliVer,
 				"X-Client-Platform": "macos",
 				"X-Client-Product":  tc.cliPrd,
+				// 5.11.x～5.13.x 全局 device-token.js 覆盖所有第一方 restOperations（配置非空时带）。
+				"X-Device-Token": "dev-tok",
 				// 官方后台服务的请求里没有这些。
 				"Origin": "", "Referer": "", "Accept-Language": "", "X-CodeBuddy-Request": "",
-				"X-Machine-ID": "", "X-Session-ID": "", "X-Device-Token": "",
+				"X-Machine-ID": "", "X-Session-ID": "",
 				"X-Refresh-Token": "",
 			})
-			prevID = wantRequestID(t, req.Header, prevID)
+			prevID = wantUUIDv4RequestID(t, req.Header, prevID)
+
+			// 未配置 device_token 时不发 X-Device-Token。
+			a.DeviceToken = ""
+			reqNoDT, _ := http.NewRequest(tc.method, "https://x/v2/report", nil)
+			(&Client{}).BillingHeaders(reqNoDT, a)
+			if v := reqNoDT.Header.Values("X-Device-Token"); len(v) > 0 {
+				t.Errorf("未配置 device_token 时不应发 X-Device-Token: %q", v)
+			}
 		})
 	}
 }
@@ -96,7 +119,7 @@ func TestFrameworkHeadersKeepsRequestID(t *testing.T) {
 	}
 }
 
-// TestBillingExtraHeaders 积分查询另带 Accept-Language（zh / en），签到另带 X-Device-Token。
+// TestBillingExtraHeaders 积分查询另带 Accept-Language（zh / en）。
 func TestBillingExtraHeaders(t *testing.T) {
 	auth.SetGlobalEnabled(true)
 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
@@ -109,13 +132,6 @@ func TestBillingExtraHeaders(t *testing.T) {
 		if got := req.Header.Get("Accept-Language"); got != tc.lang {
 			t.Errorf("Accept-Language = %q, want %q", got, tc.lang)
 		}
-	}
-	a := cnAuth()
-	a.DeviceToken = "dev-tok"
-	req, _ := http.NewRequest(http.MethodPost, "https://x/", nil)
-	(&Client{}).withDeviceToken(a)(req)
-	if got := req.Header.Get("X-Device-Token"); got != "dev-tok" {
-		t.Errorf("签到 X-Device-Token = %q, want dev-tok", got)
 	}
 }
 
@@ -131,13 +147,14 @@ func TestRefreshHeadersOfficialShape(t *testing.T) {
 		ua, domain     string
 		cliVer, cliPrd string
 	}{
-		{"国内版", cnAuth(), "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0", "www.codebuddy.cn", "5.13.1", "WorkBuddy"},
-		{"国内版没有登录域", &auth.Auth{UID: "u-cn", AccessToken: "tok"}, "WorkBuddy/5.13.1 WorkBuddy/5.13.1 CLI/2.185.0", "www.workbuddy.cn", "5.13.1", "WorkBuddy"},
-		{"国际版", globalAuth(), "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0", "www.workbuddy.ai", "5.12.5", "workbuddy-ai"},
+		{"国内版", cnAuth(), "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0", "www.codebuddy.cn", "5.13.2", "WorkBuddy"},
+		{"国内版没有登录域", &auth.Auth{UID: "u-cn", AccessToken: "tok"}, "WorkBuddy/5.13.2 WorkBuddy/5.13.2 CLI/2.185.0", "www.workbuddy.cn", "5.13.2", "WorkBuddy"},
+		{"国际版", globalAuth(), "workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0", "www.workbuddy.ai", "5.13.4", "workbuddy-ai"},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			a := tc.a
 			a.RefreshToken = "rt"
+			a.DeviceToken = "dev-refresh"
 			req, _ := http.NewRequest(http.MethodPost, "https://x/v2/plugin/auth/token/refresh", nil)
 			(&Client{}).RefreshHeaders(req, a)
 			wantHeaders(t, req.Header, map[string]string{
@@ -154,18 +171,19 @@ func TestRefreshHeadersOfficialShape(t *testing.T) {
 				"X-Client-Version":      tc.cliVer,
 				"X-Client-Platform":     "macos",
 				"X-Client-Product":      tc.cliPrd,
+				"X-Device-Token":        "dev-refresh",
 				"Origin":                "", "Referer": "", "Accept-Language": "", "X-CodeBuddy-Request": "",
 				"X-Machine-ID": "", "X-Session-ID": "",
 			})
-			wantRequestID(t, req.Header, "")
+			wantUUIDv4RequestID(t, req.Header, "")
 		})
 	}
 }
 
 // TestAuthServiceHeadersOfficialShape 积分查询、企业用量、签到是后台服务 AuthService 自己的 axios 实例发的：
-// 只有 buildHeaders 那几个头 + X-Request-ID + 客户端身份头（5.11.x 挂了统一出站头注入器）+ axios 的 UA 与
-// Accept-Encoding，没有请求框架的 X-Requested-With、X-Product、X-Department-Info；Accept-Language、
-// X-Device-Token 由调用方另加。
+// 只有 buildHeaders 那几个头 + X-Request-ID + 统一出站头注入器补的客户端身份头（X-Client-*）与设备令牌
+// （X-Device-Token，配置非空时）+ axios 的 UA 与 Accept-Encoding，没有请求框架的 X-Requested-With、
+// X-Product、X-Department-Info；Accept-Language 由调用方另加。
 func TestAuthServiceHeadersOfficialShape(t *testing.T) {
 	auth.SetGlobalEnabled(true)
 	t.Cleanup(func() { auth.SetGlobalEnabled(true) })
@@ -180,10 +198,10 @@ func TestAuthServiceHeadersOfficialShape(t *testing.T) {
 		ent                 string
 		cliVer, cliPlt, prd string
 	}{
-		{"国内版个人号", &Client{}, cnAuth(), axiosUserAgent, "www.codebuddy.cn", "", "5.13.1", "macos", "WorkBuddy"},
-		{"国内版企业号", &Client{}, cnEnt, axiosUserAgent, "www.codebuddy.cn", "corp-cn", "5.13.1", "macos", "WorkBuddy"},
-		{"国际版个人号", &Client{}, globalAuth(), axiosUserAgent, "www.workbuddy.ai", "", "5.12.5", "macos", "workbuddy-ai"},
-		{"显式 user_agent", &Client{UserAgent: "MyUA/1"}, cnAuth(), "MyUA/1", "www.codebuddy.cn", "", "5.13.1", "macos", "WorkBuddy"},
+		{"国内版个人号", &Client{}, cnAuth(), axiosUserAgent, "www.codebuddy.cn", "", "5.13.2", "macos", "WorkBuddy"},
+		{"国内版企业号", &Client{}, cnEnt, axiosUserAgent, "www.codebuddy.cn", "corp-cn", "5.13.2", "macos", "WorkBuddy"},
+		{"国际版个人号", &Client{}, globalAuth(), axiosUserAgent, "www.workbuddy.ai", "", "5.13.4", "macos", "workbuddy-ai"},
+		{"显式 user_agent", &Client{UserAgent: "MyUA/1"}, cnAuth(), "MyUA/1", "www.codebuddy.cn", "", "5.13.2", "macos", "WorkBuddy"},
 		{"client_name=SaaS 不带 UA 与客户端身份头", &Client{ClientName: "SaaS"}, cnAuth(), "", "www.codebuddy.cn", "", "", "", ""},
 	}
 	prevID := ""
@@ -206,12 +224,21 @@ func TestAuthServiceHeadersOfficialShape(t *testing.T) {
 				"X-Client-Version":  tc.cliVer,
 				"X-Client-Platform": tc.cliPlt,
 				"X-Client-Product":  tc.prd,
+				"X-Device-Token":    "dev-tok",
 				// AuthService 的请求里没有请求框架的头，也没有部门全名。
 				"X-Requested-With": "", "X-Product": "", "X-Department-Info": "",
 				"Origin": "", "Referer": "", "Accept-Language": "", "X-CodeBuddy-Request": "",
-				"X-Machine-ID": "", "X-Session-ID": "", "X-Device-Token": "", "X-Refresh-Token": "",
+				"X-Machine-ID": "", "X-Session-ID": "", "X-Refresh-Token": "",
 			})
 			prevID = wantRequestID(t, req.Header, prevID)
+
+			// 未配置 device_token 时不发 X-Device-Token。
+			a.DeviceToken = ""
+			reqNoDT, _ := http.NewRequest(http.MethodPost, "https://x/billing/meter/get-user-resource-summary", nil)
+			tc.c.authServiceHeaders(reqNoDT, a)
+			if v := reqNoDT.Header.Values("X-Device-Token"); len(v) > 0 {
+				t.Errorf("未配置 device_token 时不应发 X-Device-Token: %q", v)
+			}
 		})
 	}
 }
@@ -226,9 +253,9 @@ func TestRefreshUserAgent(t *testing.T) {
 		c    *Client
 		want string
 	}{
-		{"默认", &Client{}, "workbuddy-ai/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0"},
+		{"默认", &Client{}, "workbuddy-ai/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0"},
 		{"显式 user_agent", &Client{UserAgent: "MyUA/1"}, "MyUA/1"},
-		{"client_name=SaaS", &Client{ClientName: "SaaS"}, "WorkBuddy/5.12.5 workbuddy-ai/5.12.5 CLI/2.181.0"},
+		{"client_name=SaaS", &Client{ClientName: "SaaS"}, "WorkBuddy/5.13.4 workbuddy-ai/5.13.4 CLI/2.185.0"},
 	} {
 		if got := tc.c.refreshUserAgent(globalAuth()); got != tc.want {
 			t.Errorf("%s: refreshUserAgent = %q, want %q", tc.name, got, tc.want)
@@ -258,6 +285,7 @@ func TestMiniProgramWebViewShape(t *testing.T) {
 		{"client_name=SaaS 不改变 UA", &Client{GlobalEnabled: true, ClientName: "SaaS"}, cnAuth(), "zh-CN", miniProgramUA, "", cnProductEndpoint},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
+			tc.a.DeviceToken = "dev-tok"
 			req, _ := http.NewRequest(http.MethodPost, tc.base+"/activity/growth/tasks/accept", strings.NewReader("{}"))
 			tc.c.webMPHeaders(req, tc.a)
 			wantHeaders(t, req.Header, map[string]string{

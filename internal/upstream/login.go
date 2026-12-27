@@ -61,8 +61,8 @@ const (
 	// loginPlatformCN / loginPlatformGlobal auth/state 的 platform 参数。
 	loginPlatformCN     = "workbuddy"
 	loginPlatformGlobal = "workbuddy-ai"
-	// loginDeviceName 国内版 5.13.1 起 auth/state 附加的 X-Device-Name（对齐 desktop.go 的 macOS
-	// 设备画像，不读取宿主真实主机名，经 encodeDeviceNameHeader 编码后发送）。
+	// loginDeviceName 桌面端 5.13.x 起 auth/state 附加的 X-Device-Name（两域 device-report 出站头，
+	// 对齐 desktop.go 的 macOS 设备画像，不读取宿主真实主机名，经 encodeDeviceNameHeader 编码后发送）。
 	loginDeviceName      = "MacBook Pro"
 	maxLoginDeviceNameLn = 64
 )
@@ -213,9 +213,10 @@ func (c *Client) loginRequest(method, rawURL, realm string, kind loginKind, tok 
 }
 
 // loginHeaders 按官方桌面端后台服务的登录请求设头。三种请求的公共头：Accept、
-// X-Requested-With、每个请求新生成的 X-Request-ID（32 位 hex）、X-Product、后台服务 UA。
-// X-Domain 发起授权为登录域 host，轮询不带，取账号用令牌的 Domain（空则登录域 host）。
-// 发起授权另带 Content-Type、X-Custom-Channel-Id 与（有值时）设备令牌。登录前的
+// X-Requested-With、每个请求新生成的 X-Request-ID（UUID v4 去连字符）、X-Product、后台服务 UA、
+// 客户端身份头（X-Client-*），以及（配置非空时）经统一出站头注册表 device-token.js 注入的
+// X-Device-Token（覆盖登录全部步骤）。X-Domain 发起授权为登录域 host，轮询不带，取账号用令牌的
+// Domain（空则登录域 host）。发起授权另带 Content-Type、X-Custom-Channel-Id 与设备头。登录前的
 // X-No-Authorization / X-No-User-Id / X-No-Enterprise-Id / X-No-Department-Info 见规格：
 // 发起授权与轮询全带，取账号只有国际版带。旧 CLI 的 Origin / Referer、账号头一概不发。
 // 链路头见文件头。
@@ -228,13 +229,16 @@ func (c *Client) loginHeaders(req *http.Request, realm string, kind loginKind, t
 		req.Header.Set("Content-Type", "application/json")
 	}
 	req.Header.Set("X-Requested-With", "XMLHttpRequest")
-	req.Header.Set("X-Request-ID", session.NewMessageID())
+	req.Header.Set("X-Request-ID", session.NewUUIDv4Hex())
 	req.Header.Set("X-Product", deploymentType)
 	realmAuth := loginRealmAuth(realm)
 	if ua := c.daemonUserAgent(realmAuth); ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
 	c.injectClientIdentity(req, realmAuth)
+	if tok := c.LoginDeviceToken(""); tok != "" {
+		req.Header.Set("X-Device-Token", tok)
+	}
 	dt := tr.daemon()
 	switch kind {
 	case loginKindState:
@@ -244,16 +248,13 @@ func (c *Client) loginHeaders(req *http.Request, realm string, kind loginKind, t
 		req.Header.Set("traceparent", dt.traceparent(tr.childSpan("get_auth_state")))
 		req.Header.Set("X-Domain", host)
 		req.Header.Set("X-Custom-Channel-Id", "unknown")
-		if !global && c.attributionClientName() != "SaaS" {
+		if c.attributionClientName() != "SaaS" {
 			devID := loginDeviceID(tr)
 			req.Header.Set("X-Device-Id", devID)
 			req.Header.Set("X-Channel-Device-Id", devID)
 			if name := encodeDeviceNameHeader(loginDeviceName); name != "" {
 				req.Header.Set("X-Device-Name", name)
 			}
-		}
-		if t := c.resolveDeviceToken(nil); t != "" {
-			req.Header.Set("X-Device-Token", t)
 		}
 		req.Header.Set("X-No-Authorization", "true")
 		loginNoIdentity(req)
@@ -538,7 +539,7 @@ func (c *Client) LoginFetchAccount(realm, state string, tok LoginToken, tr Login
 	}
 }
 
-// loginDeviceID 为国内版 5.13.1 起 /v2/plugin/auth/state 生成小写 UUID v4 形状的设备标识
+// loginDeviceID 为桌面端 5.13.x 起两域 /v2/plugin/auth/state 生成小写 UUID v4 形状的设备标识
 // （官方 getStableDeviceId：macOS 取小写 IOPlatformUUID 或持久化 randomUUID）。
 // 按本次登录链路的 OwnerID/SessionID 确定性派生，避免全局共用固定常量。
 func loginDeviceID(tr LoginTrace) string {

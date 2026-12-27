@@ -1154,7 +1154,7 @@ func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	resp, status, msg := p.importAccountsRaw(raw, pool)
+	resp, status, msg := p.importAccountsRaw(r.Context(), raw, pool)
 	if msg != "" {
 		writeAgentErr(w, status, msg)
 		return

@@ -128,7 +128,7 @@ func TestRunURLCNAndGlobal(t *testing.T) {
 			t.Fatalf("不应 fatal: %s", errb)
 		}
 		// 授权页地址按官方 openAuthUrl 修饰：version 与国内版的登录观测参数。
-		if !strings.HasPrefix(strings.TrimSpace(out), "https://auth.example/authorize?x=1&version=5.13.1&traceparent=") {
+		if !strings.HasPrefix(strings.TrimSpace(out), "https://auth.example/authorize?x=1&version=5.13.2&traceparent=") {
 			t.Fatalf("stdout=%q", out)
 		}
 		raw, err := os.ReadFile(statePath)
@@ -158,10 +158,10 @@ func TestRunURLCNAndGlobal(t *testing.T) {
 			h.Get("X-No-Authorization") != "true" || h.Get("X-No-User-Id") != "true" {
 			t.Fatalf("发起授权的头不对: %v", h)
 		}
-		if ua := h.Get("User-Agent"); !strings.Contains(ua, "WorkBuddy/5.13.1") || !strings.Contains(ua, "CLI/") {
+		if ua := h.Get("User-Agent"); !strings.Contains(ua, "WorkBuddy/5.13.2") || !strings.Contains(ua, "CLI/") {
 			t.Fatalf("国内版 UA 不对: %q", ua)
 		}
-		if h.Get("X-Client-Version") != "5.13.1" || h.Get("X-Client-Platform") != "macos" || h.Get("X-Client-Product") != "WorkBuddy" {
+		if h.Get("X-Client-Version") != "5.13.2" || h.Get("X-Client-Platform") != "macos" || h.Get("X-Client-Product") != "WorkBuddy" {
 			t.Fatalf("国内版客户端身份头不对: %v", h)
 		}
 		if h.Get("X-Request-ID") == "" || len(h.Get("X-Request-ID")) != 32 {
@@ -176,7 +176,7 @@ func TestRunURLCNAndGlobal(t *testing.T) {
 		if fatal {
 			t.Fatalf("不应 fatal: %s", errb)
 		}
-		if !strings.Contains(out, "auth.example/authorize?x=1&version=5.12.5") || strings.Contains(out, "loginSessionId") {
+		if !strings.Contains(out, "auth.example/authorize?x=1&version=5.13.4") || strings.Contains(out, "loginSessionId") {
 			t.Fatalf("stdout=%q", out)
 		}
 		reqs := fake.requests()
@@ -187,10 +187,10 @@ func TestRunURLCNAndGlobal(t *testing.T) {
 		if h.Get("X-Domain") != "www.workbuddy.ai" {
 			t.Fatalf("国际版 X-Domain 不对: %v", h)
 		}
-		if ua := h.Get("User-Agent"); !strings.Contains(ua, "workbuddy-ai/5.12.5") {
+		if ua := h.Get("User-Agent"); !strings.Contains(ua, "workbuddy-ai/5.13.4") {
 			t.Fatalf("国际版 UA 不对: %q", ua)
 		}
-		if h.Get("X-Client-Version") != "5.12.5" || h.Get("X-Client-Platform") != "macos" || h.Get("X-Client-Product") != "workbuddy-ai" {
+		if h.Get("X-Client-Version") != "5.13.4" || h.Get("X-Client-Platform") != "macos" || h.Get("X-Client-Product") != "workbuddy-ai" {
 			t.Fatalf("国际版客户端身份头不对: %v", h)
 		}
 	})
@@ -472,5 +472,42 @@ func TestLoginCheckin(t *testing.T) {
 				t.Fatalf("请求不符: %v", got)
 			}
 		})
+	}
+}
+
+func TestRunPollDeviceTokenFromEnv(t *testing.T) {
+	useStateFile(t)
+	dtFile := filepath.Join(t.TempDir(), "dt.txt")
+	longTok := "v3:" + strings.Repeat("K", 1063)
+	if err := os.WriteFile(dtFile, []byte(longTok+"\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEBUDDY_LOGIN_DEVICE_TOKEN", "")
+	t.Setenv("CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE", dtFile)
+
+	f := loginFakeClient(t)
+	_, errb, failed, _ := runLogin(t, []string{"url"}, strings.NewReader(""), &http.Client{Transport: f})
+	if failed {
+		t.Fatalf("url failed: %s", errb)
+	}
+	out, errb, failed, _ := runLogin(t, []string{"poll"}, strings.NewReader(""), &http.Client{Transport: f})
+	if failed {
+		t.Fatalf("poll failed: %s", errb)
+	}
+	var res map[string]any
+	if err := json.Unmarshal([]byte(out), &res); err != nil {
+		t.Fatalf("parse poll output %q: %v", out, err)
+	}
+	if res["device_token"] != longTok {
+		t.Fatalf("poll output device_token len=%d, want %d", len(strings.TrimSpace(out)), len(longTok))
+	}
+	reqs := f.requests()
+	if len(reqs) != 3 {
+		t.Fatalf("应发出 3 次登录请求，实际 %d", len(reqs))
+	}
+	for _, r := range reqs {
+		if got := r.header.Get("X-Device-Token"); got != longTok {
+			t.Fatalf("%s %s 未注入完整 X-Device-Token（len=%d）", r.method, r.path, len(got))
+		}
 	}
 }

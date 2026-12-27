@@ -36,9 +36,11 @@
 | `state_file` | `./data/state.json` | 账号池状态文件；用量统计、请求归档、模型探测结果、客户端密钥（`api_keys.json`）、新平台账号与账本（`providers.json`、`providers.json.activity.json`、`providers.json.attempts.json`）、会话记录（`sessions.json`）都放在同一目录 |
 | `dns_servers` | 空 | 出站解析只问这几台 DNS 服务器，按顺序试，前一台连不上换下一台；每项是 IP 或 `IP:端口`（没写端口用 53），写域名会在启动时报错。空 = 用系统解析器。用在没有 `/etc/resolv.conf` 的环境（Android、精简容器），那时 Go 的解析器会退回问本机 53 端口，查什么都失败。换的是整个进程的解析器：对话、积分、网页请求，更新检查、Redis 镜像都跟着换；国内版的 HTTPDNS 和钉 IP 的连接本来就直接连 IP，不受影响。需重启 |
 | `server.read_timeout` | `300s` | 读取一个入站请求（含上传请求体）的总时长上限。大上下文请求经反代转发超时会报 400 `read body: i/o timeout`，可调大；`0` = 不限制 |
+| `debug` | `false` | 调试模式：额外输出带 `DEBUG: ` 前缀的诊断日志（选号、上游响应头耗时、流首帧/结束与有效帧数、空闲看门狗掐流、取消来源等），排查完关掉。只打时序、计数、状态与取消来源，**不打印提示词、响应正文、请求头或令牌**。面板「配置 → 服务 → 调试模式」保存即生效（热生效）；`WB2A_DEBUG=1` 环境变量覆盖 |
 | `panel.package_detail_limit` | `5` | 积分构成页单个账号默认展开的最早到期积分包数，其余折叠 |
 | `panel.update_check` | `true` | 每 6 小时从 GitHub 读取一次更新日志，有新版本时面板提醒，并可[一键更新](panel.md#一键更新)；`false` = 不联网检查，也不出现一键更新按钮。见[更新提醒](panel.md#更新提醒) |
 | `panel.update_channel` | `stable` | 更新通道（热生效）：`stable` 仅追踪正式版；`prerelease` 同时追踪正式版与预发布版（`alpha` / `beta` / `rc`）。需开启 `panel.update_check`；在「配置 → 服务」或侧栏「版本信息」弹窗均可切换 |
+| `panel.announcements` | `true` | 启动后立即读取并每 15 分钟从 GitHub Raw 拉取官方公告（失败、超时、非 200 HTTP、超过 256 KiB、非法 JSON、`schema_version` 不匹配或无缓存时意外返回 304 时自动回退到 `cdn.jsdelivr.net` 镜像），热生效；`false` = 停止联网拉取、不再弹窗或显示未读角标（公告中心仍可打开查看关闭状态）。见[全局公告](panel.md#全局公告) |
 
 ### 日志留存
 
@@ -89,6 +91,7 @@
 | `schedule.keepalive_renew_before` | `168h` | 定时保活提前续期窗口（默认 7 天）：定时保活仅刷新距过期不足此时长或无到期时间的账号，避免对 30 天令牌每天无条件轮换；`"0"` = 每次定时保活均全量强制刷新。面板手动「全部保活」不受此窗口限制 |
 | `schedule.blackcat_hours` | `[23]` | 夜猫子任务补足 |
 | `schedule.<任务>_enabled` | `true` | 每类任务各自的开关：`checkin` / `growth` / `travel` / `activity` / `keepalive` / `blackcat` |
+| `schedule.checkin_on_add` | `false` | 面板添加或导入账号完成后是否立即触发一次每日签到（热生效）。默认关闭，交由定时签到错峰执行；手动单号签到、余额查询与国际版注册/试用激活不受影响 |
 | `schedule.balance_refresh_enabled` | `true` | 后台周期刷新全部账号余额 |
 | `schedule.balance_refresh_minutes` | `5` | 余额刷新间隔（分钟） |
 | `schedule.liveness_enabled` | `true` | 定时测活：给整个号在限流冷却、熔断中的号发一条最短的真实对话，测通就提前恢复（见[测活](panel.md#测活)） |
@@ -116,11 +119,11 @@
 | `upstream.header_timeout_seconds` | 同 `timeout_seconds` | 聊天请求等到首字节的上限 |
 | `upstream.idle_timeout_seconds` | `300` | 聊天流中途无数据的上限 |
 | `upstream.user_agent` | 空 | 出站 User-Agent 整体覆盖（任务中心的桌面端上报、外观设置、专家列表除外）。空 = 按请求的来源取官方的 UA：对话、模型目录由桌面端内置的 CLI 发，形如 `WorkBuddy/<client_version> <应用名>/<client_version> CLI/<cli_version>`；联网搜索也由内置 CLI 发，但不经它的请求框架，是 `CLI/<client_version>`；登录、刷新令牌、上报由桌面端后台服务发，两段都是应用名：`<应用名>/<client_version> <应用名>/<client_version> CLI/<cli_version>`；积分、签到由后台服务另用 axios 发，是 `axios/1.16.1`；成长中心、积分补偿、新手礼包、试用只在官网网页上调，用 Mac 上 Chrome 的 UA。应用名国内版是 `WorkBuddy`，国际版是 `workbuddy-ai` |
-| `upstream.client_version` | 空（国内版 `5.13.1`，国际版 `5.12.5`） | UA、`X-IDE-Version` 与 `X-Client-Version` 里的桌面端版本；填了就两个域都用这个值 |
-| `upstream.cli_version` | 空（国内版 `2.185.0`，国际版 `2.181.0`） | UA 里 `CLI/` 段与 `extra_vars.harnessMetadata.harnessVersion` 的版本，是各域桌面端内置 CLI 的版本；填了就两个域都用这个值。联网搜索的 UA 例外：官方在那里写的是桌面端版本（`client_version`） |
+| `upstream.client_version` | 空（国内版 `5.13.2`，国际版 `5.13.4`） | UA、`X-IDE-Version` 与 `X-Client-Version` 里的桌面端版本；填了就两个域都用这个值 |
+| `upstream.cli_version` | 空（两域均为 `2.185.0`） | UA 里 `CLI/` 段与 `extra_vars.harnessMetadata.harnessVersion` 的版本，是各域桌面端内置 CLI 的版本；填了就两个域都用这个值。联网搜索的 UA 例外：官方在那里写的是桌面端版本（`client_version`） |
 | `upstream.client_name` | 空（= `WorkBuddy`） | 对话请求的归属头。空或 `WorkBuddy` 时按官方桌面端发送 `X-Agent-Purpose`、`X-IDE-Name`、`X-IDE-Type`、`X-IDE-Version`，并对第一方桌面请求发送 `X-Client-Version`、`X-Client-Platform`、`X-Client-Product`；配 `SaaS` 是旧行为，不发这几组头（联网搜索同样不带 `X-IDE-*` 与 `X-Client-*`），积分、签到这类请求不带 UA。`X-Product` 不受这项影响，带它的请求和官方一样固定为 `SaaS` |
-| `upstream.device_token` | 空 | 设备风控头 `X-Device-Token` 的全局兜底值；单个凭证文件里的 `device_token` 优先。签到、登录的发起授权，以及对话都带（对话只在填了才带——网关在 Linux 做不出真令牌，没填就不发），见[官方客户端对照](official-client.md#几类请求) |
-| `upstream.device_token_file` | 空 | 从文件读取 device token（5 分钟缓存），优先级低于前两者 |
+| `upstream.device_token` | 空 | 设备令牌头 `X-Device-Token` 的静态全局兜底值；未配置时不发送、绝不构造 `X-Device-Token-Error`。解析按**实时源优先**：按号推送 API（`PUT /panel/api/accounts/{uid}/device_token`）> `upstream.device_token_file`（单文件或按号目录）> 全局推送 API（`PUT /panel/api/device_token`）> 账号文件里的 `device_token` > 本项；目录模式缺号时不跨号回退，详见[外部设备令牌接入](device-token.md)与[安全与合规](security.md) |
+| `upstream.device_token_file` | 空 | 外部实时设备令牌路径（5 秒热读缓存，单文件上限 4096 字节，拒绝含控制字符内容）。支持**单文件**（全局共享）与**按号目录**两种形态：传入目录路径时按 `<dir>/<uid>.txt`（兼容无后缀 `<dir>/<uid>`）逐号严格隔离读取、绝不跨号兜底（仅无 `uid` 的只读探测读取显式 `default.txt`）；Docker 部署请挂载父目录，详见[外部设备令牌接入](device-token.md) |
 | `upstream.passthrough_ip` | `false` | 是否把客户端 IP 透传给上游（`X-Forwarded-For` / `X-Real-IP` / `X-Client-IP`）。官方客户端从不出站发这类头，严格对齐官方请保持默认关闭 |
 | `upstream.model_optimization` | `false` | 是否允许上游用对话做模型优化。关闭时每条对话都带 `X-Private-Data: true`（不允许），等于在桌面端手动关掉「模型优化」：国际版 5.9.4 没动过这个开关时也是这样，国内版 5.9.3 起没动过时个人号发 `false`（允许）。打开时个人号发 `false`，企业号（有企业 id，或账号类型是 `ultimate`、`exclusive`）仍发 `true`，和国内版 5.9.3 没动过开关时一样。面板「上游与高级 → 出站请求」可改，保存即生效 |
 | `upstream.tls_fingerprint` | `true` | 出站 TLS 是否按各平台采到的官方运行时 ClientHello 复刻（uTLS；WorkBuddy 桌面、Qoder CLI、Trae Code TTNet、Work 网页及 Trae 授权分别隔离，见[采样基准与边界](official-client.md#分平台传输与身份基准)）。默认开；关掉回落 Go 标准库握手。改 config 后重载生效，对新建连接起用；关闭此项不强制把各平台都改为 HTTP/1.1 |
@@ -217,7 +220,7 @@
 |---|---|---|---|
 | `timeout_seconds` | 短请求：token 刷新、签到、余额、模型列表 | `120` | 总时长硬上限，到期报错并按规则换号或熔断 |
 | `header_timeout_seconds` | 聊天请求的**首字节前** | `120` | 超时即换号重发；国内版照官方先在备用入口重发一次（也按这个超时），仍超时再换号 |
-| `idle_timeout_seconds` | 聊天流**中途**无数据 | `300` | 只要还在吐数据就不掐；静默超时才断流 |
+| `idle_timeout_seconds` | 聊天流**中途**无数据 | `300` | 只要还在吐数据就不掐；静默超时才断流。断流时客户端还在的：已写出响应字节的流式在流尾补 `finish_reason: "length"`（若上游此前尚未发出 `finish_reason` 或 `error` 帧）与 `[DONE]`，尚未写出任何字节的流式及非流式回 `503 upstream_timeout`（见[流式输出](gateway.md#流式输出)） |
 
 聊天流（流式和非流式都一样）**没有总时长上限**，长思考、长输出不会被掐断。
 
@@ -233,6 +236,8 @@
 | `WB2A_AUTH_DIR` | `auth_dir` |
 | `WB2A_STATE_FILE` | `state_file` |
 | `WB2A_DNS` | `dns_servers`（逗号分隔，如 `223.5.5.5,119.29.29.29`） |
+| `WB2A_DEBUG` | `debug`（布尔，`1` 开 / `0` 关） |
+| `WB2A_UPSTREAM_GZIP` | 只能用环境变量设置（`1`/`true`/`on`/`yes` 开，默认关）：出站对话请求体 gzip（`Content-Encoding: gzip`，仅官方入口且 body ≥ 64KB、压缩后确实变小时启用；自定义中转与无压缩收益时自动回退明文）。对应官方国内版内置 CLI 的 `RequestBodyGzip`；网关侧真实账号在线接受度待灰度验证（未确认），默认关闭 |
 | `WB2A_SOFT_RATE` / `WB2A_SOFT_RATE_MAX` | `cooldown.soft_rate` / `cooldown.soft_rate_max` |
 | `WB2A_TIMEOUT_SECONDS` | `upstream.timeout_seconds` |
 | `WB2A_HEADER_TIMEOUT_SECONDS` | `upstream.header_timeout_seconds` |
@@ -241,6 +246,7 @@
 | `WB2A_CLIENT_VERSION` / `WB2A_CLI_VERSION` | `upstream.client_version` / `upstream.cli_version` |
 | `WB2A_CLIENT_NAME` | `upstream.client_name` |
 | `WB2A_DEVICE_TOKEN` / `WB2A_DEVICE_TOKEN_FILE` | `upstream.device_token` / `upstream.device_token_file` |
+| `CODEBUDDY_LOGIN_DEVICE_TOKEN` / `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE` | 登录专用环境变量（可选，4096 字节上限）：仅用于覆盖 OAuth 登录全链路（`/v2/plugin/auth/state`、`/v2/plugin/auth/token`、取账号）的 `X-Device-Token` 并随登录凭证写入 `device_token`；未设时自动复用 `upstream.device_token_file` / 面板推送 / `upstream.device_token` |
 | `WB2A_PASSTHROUGH_IP` | `upstream.passthrough_ip`（布尔） |
 | `WB2A_MODEL_OPTIMIZATION` | `upstream.model_optimization`（布尔） |
 | `WB2A_TLS_FINGERPRINT` | `upstream.tls_fingerprint`（布尔） |
@@ -262,7 +268,7 @@
 - 本机地址（`localhost`、`127.0.0.1`、`::1`）总是直连。代理连不上时请求报错，不会退回直连。
 - 照官方，国内版主入口出错、改用 HTTPDNS 地址或备用 IP 重发的那几次请求直连，HTTPDNS 查询本身也直连，这些请求用的是服务器自己的 IP；拉模型目录走代理时不试备用 IP。绑了代理池里代理的号不一样：重发也经号的代理连到那个 IP。依据见[对齐文档](official-client.md#出站代理)。
 - 启动日志会写一行用的是哪个代理；设了但用不了（协议不认、地址写错）时写一行 WARN 并直连。
-- 面板的版本检查和一键更新另走 Go 标准库的代理处理，同样认 `HTTPS_PROXY`、`NO_PROXY`。
+- 面板的版本检查、一键更新和官方公告另走 Go 标准库的代理处理，同样认 `HTTPS_PROXY`、`NO_PROXY`。
 
 ## 热生效与写回规则
 

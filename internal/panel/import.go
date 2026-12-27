@@ -6,18 +6,46 @@ package panel
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
 	"log"
+	"math/rand/v2"
 	"net/http"
 	"path/filepath"
 	"strings"
+	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
 	"github.com/yreidev/workbuddy2api-panel/internal/proxies"
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 )
+
+// 批量导入多账号时在账号间留出随机节拍，避免瞬间集中发出大量初始化请求。
+// 包级变量供离线单测缩短等待时长。
+var (
+	importAccountDelay  = 1200 * time.Millisecond
+	importAccountJitter = 400 * time.Millisecond
+)
+
+func sleepImportGap(ctx context.Context) bool {
+	d := importAccountDelay
+	if importAccountJitter > 0 {
+		d += time.Duration(rand.Int64N(int64(importAccountJitter) + 1))
+	}
+	if d <= 0 {
+		return ctx.Err() == nil
+	}
+	t := time.NewTimer(d)
+	defer t.Stop()
+	select {
+	case <-ctx.Done():
+		return false
+	case <-t.C:
+		return true
+	}
+}
 
 // cockpitAccount 映射 cockpit tools 导出格式的单个账号。
 type cockpitAccount struct {
@@ -76,7 +104,7 @@ func (p *Panel) importAccounts(w http.ResponseWriter, r *http.Request) {
 	}
 
 	pool := r.FormValue("proxy_pool")
-	resp, status, msg := p.importAccountsRaw(raw, pool)
+	resp, status, msg := p.importAccountsRaw(r.Context(), raw, pool)
 	if msg != "" {
 		writeErr(w, status, msg)
 		return
@@ -86,7 +114,7 @@ func (p *Panel) importAccounts(w http.ResponseWriter, r *http.Request) {
 
 // importAccountsRaw 把 JSON 文本里的凭证逐项导入（面板上传与 /agent/accounts/import 共用）。
 // 出错时返回 HTTP 状态码与错误信息；成功时 status=200、msg 为空、resp 为汇总。
-func (p *Panel) importAccountsRaw(raw []byte, pool string) (map[string]any, int, string) {
+func (p *Panel) importAccountsRaw(ctx context.Context, raw []byte, pool string) (map[string]any, int, string) {
 	items, err := splitImportItems(raw)
 	if err != nil {
 		return nil, http.StatusBadRequest, "invalid json: " + err.Error()
@@ -103,7 +131,7 @@ func (p *Panel) importAccountsRaw(raw []byte, pool string) (map[string]any, int,
 		}
 		pool = id
 	}
-	var imported, skipped int
+	var imported, skipped, outboundCount int
 	var errs, notes []string
 
 	for i, item := range items {
@@ -145,7 +173,15 @@ func (p *Panel) importAccountsRaw(raw []byte, pool string) (map[string]any, int,
 			}
 		}
 
-		// 顺带激活 + 签到（幂等；失败仅记日志，不阻断导入）。
+		// 批量导入多账号时在相邻账号出站前留出随机节拍；请求已取消时跳过后续出站。
+		if ctx.Err() != nil || (outboundCount > 0 && !sleepImportGap(ctx)) {
+			notes = append(notes, fmt.Sprintf("uid=%s: 请求已取消，已保存凭证并跳过初始化出站请求（余额/签到/国际激活）", uid))
+			imported++
+			continue
+		}
+		outboundCount++
+
+		// 顺带激活 + 余额刷新（可选签到；幂等；失败仅记日志，不阻断导入）。
 		if a.IsGlobal() {
 			if activated, err := p.cfg.Upstream.GlobalCompleteRegistration(a); err != nil {
 				log.Printf("panel: import global 注册激活 uid=%s: %v", uid, err)
@@ -158,7 +194,8 @@ func (p *Panel) importAccountsRaw(raw []byte, pool string) (map[string]any, int,
 				log.Printf("panel: import global trial uid=%s 已领", uid)
 			}
 		}
-		if !a.IsEnterprise() {
+		if p.checkinOnAdd() && !a.IsEnterprise() {
+			// 仅当 schedule.checkin_on_add=true 时在导入后立即签到；默认关闭，交由定时签到错峰执行。
 			// 企业版跳过签到（上游 400 code 10001「企业账号不支持该操作」），同 loginPoll。
 			// 签到成功与上游「今天已签到」幂等拒绝均标记当日已签。
 			if err := p.cfg.Upstream.DailyCheckin(a); err != nil {

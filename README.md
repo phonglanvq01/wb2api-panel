@@ -12,9 +12,9 @@ English · [简体中文](README.zh.md)
 
 **Install without Docker (user-level systemd, no sudo):** `curl -fsSL https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/scripts/install-linux.sh | bash` — installs to `~/.local/share/workbuddy2api` and writes `~/.config/systemd/user/workbuddy2api.service`. See [docs/deployment.md](docs/deployment.md).
 
-**Turn your Tencent WorkBuddy accounts into an OpenAI-compatible API that Claude Code and Codex can use directly, with outbound requests aligned to the official client item by item**
+**A personal self-hosted WorkBuddy / CodeBuddy protocol adaptation gateway and web admin panel, with OpenAI, Anthropic Messages and Responses compatible endpoints**
 
-Claude Code / Codex native entry points · model routing · headers aligned to official desktop 5.13.1 · automatic primary/backup endpoint and HTTPDNS failover · mainland and international realms in one pool · Claude for enterprise accounts · fully automated credit tasks · one-click panel update
+OpenAI / Claude Code / Codex protocol adaptation · model routing · primary/backup endpoint network failover · mainland / international realm management · proxy pools and client keys · web admin panel · one-click panel update
 
 [![Build](https://img.shields.io/github/actions/workflow/status/phonglanvq01/wb2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/wb2api-panel/actions/workflows/main-release.yml)
 [![Release](https://img.shields.io/github/v/release/phonglanvq01/wb2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/wb2api-panel/releases/latest)
@@ -37,7 +37,7 @@ Claude Code / Codex native entry points · model routing · headers aligned to o
 > [!IMPORTANT]
 > This project is only meant for managing **your own** accounts. Bulk registration of throwaway accounts, reselling quota, and wrapping or bundling the project with licence-key sales are strictly forbidden. See the [usage statement](#usage-statement) at the end of this file.
 
-WorkBuddy2API is a self-hosted gateway: it turns several WorkBuddy accounts into a single OpenAI-compatible API, picks a usable account automatically, handles rate limits and account switching, and runs your daily check-in and growth tasks for you. Existing SDKs, chat apps and coding tools just need a base URL and a key.
+WorkBuddy2API is a personal self-hosted gateway: it adapts your own WorkBuddy accounts into OpenAI / Anthropic Messages / Responses compatible endpoints, with account pool scheduling, rate-limit failover and day-to-day state management. Existing SDKs, chat apps and coding tools can connect with a base URL and key.
 
 ## What this fork adds
 
@@ -46,14 +46,15 @@ There are several repositories named workbuddy2api-panel on GitHub. This reposit
 | | This repository | Original |
 |---|---|---|
 | **Claude Code / Codex** | Native Anthropic Messages (`/v1/messages`) and Responses (`/v1/responses`) endpoints: fill in a URL and key and you are done. Model routing rewrites their default model names to upstream models, so clients need no model configuration. Claude Code's built-in WebSearch works as-is, and Codex can search the web through the gateway's MCP server. | Chat only through `/v1/chat/completions`; web search only through `/v1/search/messages` for clients such as DSH |
-| **Outbound requests** | User agent, headers, session id, trace headers and TLS are aligned to the official desktop installers (mainland 5.13.1, international 5.12.5). Added platforms use their own official runtime handshake samples. Every item and every remaining gap is recorded in the [official client comparison](docs/official-client.md). | UA stuck at WorkBuddy 5.5.4, still sending Origin, Referer and other headers the official client no longer sends |
-| **Network failover** | Falls back to a backup endpoint when the primary errors; switches to HTTPDNS candidate IPs on DNS failure or gateway errors; per-endpoint circuit breaking with official rules | Single endpoint, no failover |
-| **Conversation privacy** | Tells upstream by default not to use your conversations for model training (`X-Private-Data`); configurable in the panel | Not sent |
-| **Enterprise accounts** | Pulls the model catalogue per account through the official enterprise directory API; enterprise-only models such as Claude are dispatched only to accounts that have them | All enterprise accounts probe one legacy endpoint |
-| **Per-account proxies** | Each account uses its own proxy to spread egress IPs: proxy pools, bulk import, least-bound assignment with a cap; automatic reachability checks, egress IP lookup, expiry reminders; a broken proxy only pauses the accounts bound to it and rebinds them later; risk-control waves are counted per egress | All accounts share one egress IP |
-| **Mainland + international** | Can merge both realms into one load-balanced pool, or prefer mainland and fall back to international only when no mainland account is available (`pool.cross_realm`); prefixes can also pin a realm | Separated by prefix; there is a cross-realm fallback that is off by default |
-| **Session cache** | When a client sends no session id, the gateway assigns one UUID v7 per conversation (official shape) from the first turn, persists it across restarts and sends it to both realms; on account switch it first returns to accounts that served this conversation | Uses a gateway-computed session key, not the official shape; when even that is missing it generates a random one per request |
-| **Growth centre** | Follows the official desktop flow, exchanging a login code for a web cookie before calling the web API; task event fields verified against 5.8.3 | No web login state |
+| **Outbound protocol** | Adapts desktop protocol headers, session IDs and trace fields; details and boundaries are in the [official client comparison](docs/official-client.md). | Still uses the old 5.5.4 headers |
+| **Network failover** | Falls back to a backup endpoint when the primary errors; switches to multiple candidate IPs on DNS failure or gateway errors, with per-endpoint circuit breaking | Single endpoint, no failover |
+| **Conversation privacy** | Declares by default that conversations are not used for model optimisation (`X-Private-Data: true`); configurable in the panel | Not sent |
+| **Enterprise accounts** | Pulls the enterprise model catalogue per account; models enabled for the enterprise are dispatched only to accounts with permission | All enterprise accounts probe one legacy endpoint |
+| **Per-account proxies** | Supports binding accounts to proxy pools and proxy nodes, bulk import, reachability and expiry checks; a broken proxy pauses the corresponding account without falling back to the default egress | All accounts share one egress |
+| **Mainland + international** | Supports mainland / international realm selection by prefix, or cross-realm scheduling on demand (`pool.cross_realm`) | Separated by prefix; plus a cross-realm fallback that is off by default |
+| **Session cache** | When a client sends no session ID, maintains a stable UUID v7 session identifier per account, isolated per account on switch | Uses only a computed session key or random values |
+| **External device token** | Neutral integration entry only: supports `device_token_file` (single file and per-account directory hot read) and a panel-authenticated push API; the gateway itself contains no closed-source components | Only static single-file reads |
+| **Optional task centre** | Web login state, scheduled keep-alive, check-in and other maintenance tasks can all be toggled as needed (new accounts do not check in immediately on joining the pool) | No panel task queue or fine-grained switches |
 | **Client keys** | Create separate keys for other people: expiry, daily and total caps, model allow-list, and account-group restrictions; usage and request logs are tracked per key | One shared `api_key` only |
 | **Admin panel** | Rewritten in React + HeroUI, with mobile layout, light/dark themes, credential export and bulk export, multi-select bulk actions, and an English / Chinese switch | Plain JavaScript panel |
 | **Upgrades** | The panel announces new versions, updates with one click, and automatically rolls back a build that will not run | No one-click update |
@@ -61,35 +62,29 @@ There are several repositories named workbuddy2api-panel on GitHub. This reposit
 
 ## Feature highlights
 
-- 🛡️ **Requests aligned to the official client**
-  - Outbound requests follow the official desktop installers item by item; the evidence and the remaining gaps are in the [official client comparison](docs/official-client.md), which you can re-check after an upstream release.
-  - Automatic failover to a backup endpoint on primary errors; HTTPDNS candidate IPs on DNS failure or gateway errors, with official switching rules.
-  - Upstream is told by default not to use your conversations for model training.
-
+- 🛡️ **Protocol adaptation and network failover**
+  - Adapts request formats to the client protocol; falls back to a backup endpoint on primary errors and supports multi-candidate IP circuit breaking.
+  - Declares by default that conversations are not used for model optimisation (`X-Private-Data: true`); to attach `X-Device-Token`, provide it yourself only through an external file / per-account directory or the authenticated push API; the gateway itself contains no closed-source components.
 - 🔌 **OpenAI, Claude Code and Codex all connect directly**
   - `/v1/chat/completions` and `/v1/models` with streaming, non-streaming, tool calls, image input and reasoning levels.
   - Claude Code uses `/v1/messages`, Codex uses `/v1/responses`, and both share the same account selection, switching and logging as ordinary chat.
-  - Web search goes through the official search API: Claude Code's built-in WebSearch needs no setup, and Codex can mount the gateway's `/mcp` as an MCP server.
+  - Web search supports the client retrieval chain: Claude Code's built-in WebSearch works as-is, and Codex can mount the gateway's `/mcp` as an MCP server.
   - Model routing: when a client sends a model name the upstream does not have (such as Claude Code's default model), the gateway rewrites it according to rules configured in the panel.
-- 🔄 **A pool of accounts that swaps out broken ones**
+- 🔄 **Account pool scheduling and fault isolation**
   - Weighted selection by measured cost, remaining credits and idle time.
   - Rate limits, insufficient balance and expired logins are handled separately, with automatic retry on another account.
-  - One-click liveness test per account; rate-limited or circuit-broken accounts are retested every 30 minutes and recover early when they pass.
-  - Conversations stick to the same account where possible.
-  - Per-account limits on concurrent and per-minute requests; over the limit, requests switch accounts or queue.
-  - Account priorities: primary accounts are used first and backups only when primaries are busy; models an account cannot use are blocked automatically, and you can exclude models manually.
-- 🌐 **Per-account proxies to spread egress IPs**
-  - Accounts are bound to a proxy pool and assigned to the least-bound proxy, then pinned; proxies can be pasted in bulk, with a preview before import.
-  - Automatic reachability checks and egress IP lookup, flagging duplicated egress, the server's own IP and dynamic IPs; proxies can carry an expiry date with advance warnings.
-  - If a proxy breaks or expires, only the accounts bound to it are paused (accounts are not penalised) and they are rebound to healthy proxies in the same pool later; the gateway never falls back to the server IP.
-- 🌏 **Mainland and international in one pool**
-  - Prefix a model name with `cn:` or `global:` to pin a realm.
-  - Cross-realm load balancing can let both realms share traffic, or prefer the mainland realm with international as a backup only.
-  - Enterprise accounts use their own model catalogue, so enterprise models such as Claude are usable too.
-- 🎯 **Fully automated credit tasks**
-  - Daily check-in, activity reporting, token keep-alive, streak exchange and lucky draws.
-  - **17 of the 18** official growth tasks complete with one click, worth about **+1950 credits** on a new account.
-  - Credits from check-in, rewards, compensation and travel are recorded one by one and can be queried by time, account and source on the panel's "Credit earnings" page.
+  - One-click liveness test per account; rate-limited or circuit-broken accounts can be retested on a schedule and recover.
+  - Conversations stay on the same account where possible, with per-account in-flight concurrency and per-minute rate limits.
+  - Accounts can have priorities; unsupported models are blocked automatically or can be excluded manually.
+- 🌐 **Per-account proxies and egress management**
+  - Supports binding accounts to independent proxy pools and proxy nodes, with bulk import preview and reachability / expiry checks.
+  - A broken or expired proxy pauses the corresponding account without falling back to the default egress, keeping the egress path under control.
+- 🌏 **Mainland and international unified management**
+  - Prefix a model name with `cn:` or `global:` to pick a realm, or enable cross-realm scheduling in the config as needed.
+  - Enterprise accounts connect via their own model catalogue; only models granted to the account are dispatched.
+- 🗓️ **Optional scheduled maintenance**
+  - Scheduled keep-alive, balance refresh and daily check-in can be toggled as needed (new accounts do not check in immediately on joining the pool; every schedule can be turned off in the panel at any time).
+  - The panel provides credit ledger and usage analytics views for checking personal account consumption.
 - 🖥️ **A practical admin panel**
   - Account state and cooldown countdowns, model limits, usage and credit analytics, task centre, request logs.
   - Separate client keys for other users, with expiry, usage and model limits, restricted to chosen account groups, and usage tracked per key.
@@ -247,12 +242,13 @@ flowchart LR
 | [Configuration](docs/configuration.md) | Every option and default, upstream timeouts, environment variables, hot-reload rules |
 | [Gateway and account selection](docs/gateway.md) | Selection strategy, cross-realm load balancing, session stickiness, error handling, prompts and content moderation, tool-call restoration |
 | [Per-account proxies and proxy pools](docs/proxy.md) | Proxy pool groups, bulk import, assignment and caps, unreachable and expired proxies, egress IPs, proxies bound to specific accounts, risk-control waves per egress |
+| [External device token](docs/device-token.md) | Neutral external integration spec for `X-Device-Token`: panel-authenticated push API, per-account directory hot read, single file and Docker mount pitfalls, resolution priority and troubleshooting |
 | [Scheduled and credit tasks](docs/tasks.md) | Check-in, one-click growth tasks, task centre, streaks, travel, pausing account selection, enterprise accounts |
 | [Web admin panel](docs/panel.md) | Views and their functions, time ranges, call sources, update notice and one-click update, panel API, security headers |
 | [Agent API](docs/agent-api.md) | `/agent/*` operations API for external agents: endpoint summary, status, account list, pushing accounts in via import, deleting accounts (single/bulk), checks/liveness, per-account proxy binding, proxy pools (create/rebalance/delete). All responses English. |
 | [API reference](docs/api.md) | Public endpoints, Claude Code and Codex entry points, model names and routing, health checks, request logs, upstream APIs |
 | [Official client comparison](docs/official-client.md) | Evidence for aligning outbound requests to the official desktop app, remaining gaps, how to re-check after an upstream release |
-| [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder accounts, authorisation, upstream scope, proxies, usage and migration boundaries |
+| [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder / SenseTime Raccoon experimental integration and maintenance boundaries (the main line focuses on WorkBuddy; no new platforms for now, existing platforms are maintained at low priority) |
 | [Competitor and multi-platform research](docs/competitor-research.md) | Screening 90 repositories, gateway and platform adapter sources, official auth and quota sources, multi-platform design notes |
 | [Security and compliance](docs/security.md) | Credential handling, network exposure, log sensitivity, usage boundaries |
 | [FAQ](docs/faq.md) | Permission errors, the 6004 limit, moderation false positives, account recovery and more |
@@ -316,9 +312,11 @@ We **oppose these practices in the strongest terms** and state the following:
 
 If your use is managing your own accounts, you are welcome to use it, report issues and send pull requests.
 
-## Disclaimer
+## Disclaimer and rights notice
 
-This project is an **unofficial** gateway for WorkBuddy. All upstream interfaces are non-public and intended for learning and research only. The vendor may tighten detection and blocking of unofficial clients at any time, which may make this project partially or completely unusable. Users must comply with the target platform's terms of service and local law and accept the risks (including account bans and terms violations). The authors are not liable for any direct or indirect loss arising from the use of this project.
+This project is an **unofficial** personal self-hosted protocol adaptation tool for WorkBuddy, intended only for learning, research and personal account use; it contains and distributes no upstream closed-source components and offers no public hosting or relay service. The upstream platform may change its interface policies at any time; this project does not guarantee long-term availability. Users must comply with the target platform's terms of service and local laws and bear all risks (including account restrictions, bans or terms violations); the authors and contributors are not liable for any direct or indirect loss.
+
+**Rights-holder notice and takedown response**: If a rights holder believes any code, documentation or content in this repository infringes legitimate rights, please submit a description via the repository's [GitHub Issues](https://github.com/phonglanvq01/wb2api-panel/issues), [GitHub Security Advisory](https://github.com/phonglanvq01/wb2api-panel/security/advisories) or the [GitHub DMCA channel](https://docs.github.com/en/site-policy/content-removal-policies/dmca-takedown-policy); once verified, we will remove the corresponding content or take the repository down as soon as possible.
 
 ## Licence and attribution
 

@@ -103,7 +103,7 @@ func TestSearchRequestShape(t *testing.T) {
 	}
 	h := got.Header
 	if got.URL.String() != "https://global.example/agenttool/v1/search" || h.Get("X-Agent-Runtime") != "local-agent" ||
-		h.Get("X-Agent-Core") != "" || h.Get("X-Feature-Module") != "" ||
+		h.Get("X-Agent-Core") != "agent-cli" || len(h.Values("X-Feature-Module")) > 0 ||
 		h.Get("User-Agent") != "CLI/"+defaultClientVersionGlobal || h.Get("X-IDE-Version") != defaultClientVersionGlobal ||
 		h.Get("X-Client-Version") != defaultClientVersionGlobal || h.Get("X-Client-Platform") != "macos" || h.Get("X-Client-Product") != "workbuddy-ai" {
 		t.Errorf("国际版请求 = %s，头 %v", got.URL, h)
@@ -113,6 +113,15 @@ func TestSearchRequestShape(t *testing.T) {
 	}
 	if id := h.Get("X-Conversation-ID"); len(id) != 36 || h.Get("X-Conversation-Request-ID") != "" {
 		t.Errorf("没给会话时：会话 id = %q，轮次 id = %q", id, h.Get("X-Conversation-Request-ID"))
+	}
+
+	// 配置 device_token 时透传 X-Device-Token（官方 buildSearchRequest 透传 internalModelRequestHeaders），不带 baggage。
+	withDT := &auth.Auth{UID: "u1", AccessToken: "at-1", Domain: "www.workbuddy.cn", DeviceToken: "dev-search"}
+	if _, err := c.Search(context.Background(), withDT, SearchQuery{Query: "ab"}, ChatMeta{}); err != nil {
+		t.Fatal(err)
+	}
+	if got.Header.Get("X-Device-Token") != "dev-search" || len(got.Header.Values("baggage")) > 0 {
+		t.Errorf("带 device_token 搜索头 = %v", got.Header)
 	}
 
 	// user_agent 整体覆盖 UA；client_version 覆盖版本；client_name=SaaS 不带 X-IDE-* 与 X-Client-*。

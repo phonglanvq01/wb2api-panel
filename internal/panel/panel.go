@@ -70,6 +70,8 @@ type Config struct {
 	Changelog string
 	// UpdateURL 更新检查读取的远端更新日志地址；空 = GitHub 上 main 分支的 docs/CHANGELOG.md（测试可替换）。
 	UpdateURL string
+	// AnnouncementURLs 公告源地址列表（按序主备回退）；空 = GitHub Raw + jsDelivr 镜像（测试可替换）。
+	AnnouncementURLs []string
 	// Updater 一键更新（下载新版到数据目录并原地重启）；nil = 面板不提供一键更新。
 	Updater *selfupdate.Updater
 
@@ -146,6 +148,8 @@ type Panel struct {
 	// releases 内嵌更新日志的解析结果；upd 后台更新检查的最近结果（update.go）。
 	releases []changelog.Release
 	upd      updateState
+	// ann 后台官方公告拉取的最近结果（announcements.go）。
+	ann announcementState
 }
 
 // tryLockAccount 尝试锁定账号的任务执行；已在执行返回 false。
@@ -179,6 +183,7 @@ const loginTTL = 15 * time.Minute
 
 // loginSession 进行中的 OAuth 会话：创建时刻 + realm（cn/global，用于落盘与端点切换）。
 type loginSession struct {
+	target  *auth.Auth // 重新登录绑定原账号，普通添加为 nil
 	created time.Time
 	realm   string              // "cn" / "global"，缺省 cn
 	trace   upstream.LoginTrace // 这次登录的链路（发起授权时生成，轮询、取账号沿用）
@@ -223,6 +228,8 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("GET /panel/api/version", p.withAuth(p.version))
 	p.mux.HandleFunc("POST /panel/api/version/check", p.withAuth(p.versionCheck))
 	p.mux.HandleFunc("POST /panel/api/version/channel", p.withAuth(p.versionChannel))
+	p.mux.HandleFunc("GET /panel/api/announcements", p.withAuth(p.announcements))
+	p.mux.HandleFunc("POST /panel/api/announcements/check", p.withAuth(p.announcementsCheck))
 	p.mux.HandleFunc("POST /panel/api/update", p.withAuth(p.selfUpdate))
 	p.mux.HandleFunc("POST /panel/api/update/rollback", p.withAuth(p.selfUpdateRollback))
 	p.mux.HandleFunc("GET /panel/api/logs", p.withAuth(p.logsHandler))
@@ -233,7 +240,14 @@ func (p *Panel) routes() {
 	p.mux.HandleFunc("GET /panel/api/request_logs", p.withAuth(p.requestLogs))
 	p.mux.HandleFunc("GET /panel/api/credit_log", p.withAuth(p.creditLog))
 	p.mux.HandleFunc("GET /panel/api/models", p.withAuth(p.models))
+	p.mux.HandleFunc("GET /panel/api/device_token", p.withAuth(p.deviceTokenStatus))
+	p.mux.HandleFunc("POST /panel/api/device_token/refresh", p.withAuth(p.deviceTokenRefresh))
+	p.mux.HandleFunc("PUT /panel/api/device_token", p.withAuth(p.deviceTokenPush))
+	p.mux.HandleFunc("DELETE /panel/api/device_token", p.withAuth(p.deviceTokenDelete))
+	p.mux.HandleFunc("PUT /panel/api/accounts/{uid}/device_token", p.withAuth(p.accountDeviceTokenPush))
+	p.mux.HandleFunc("DELETE /panel/api/accounts/{uid}/device_token", p.withAuth(p.accountDeviceTokenDelete))
 	p.mux.HandleFunc("POST /panel/api/login/start", p.withAuth(p.loginStart))
+	p.mux.HandleFunc("POST /panel/api/accounts/{uid}/relogin", p.withAuth(p.loginStart))
 	p.mux.HandleFunc("GET /panel/api/login/poll", p.withAuth(p.loginPoll))
 	p.mux.HandleFunc("GET /panel/api/login/regions", p.withAuth(p.loginRegions))
 	p.mux.HandleFunc("POST /panel/api/import", p.withAuth(p.importAccounts))
@@ -352,6 +366,11 @@ func (p *Panel) agentAPIKey() string {
 		return p.cfg.Live.Load().AgentAPIKey
 	}
 	return p.cfg.AgentAPIKey
+}
+
+// checkinOnAdd 返回添加 / 导入账号后是否立即尝试签到（默认 false，交由定时签到错峰）。
+func (p *Panel) checkinOnAdd() bool {
+	return p.cfg.Live != nil && p.cfg.Live.Load().CheckinOnAdd
 }
 
 // expiringSoonWindow 返回调度器当前生效的快过期路由窗口；测试面板无调度器时返回 0。

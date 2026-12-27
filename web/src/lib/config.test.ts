@@ -67,6 +67,18 @@ describe('配置表单', () => {
     expect(body.pool.cross_realm).toBe('cn_first')
   })
 
+  it('官方公告开关位于服务标签页、热生效、回填并原样提交', () => {
+    expect(tabOfField('announcements')).toBe('service')
+    expect(field('announcements').path).toEqual(['panel', 'announcements'])
+    expect(field('announcements').kind).toBe('switch')
+    expect(field('announcements').restart).toBeFalsy()
+    const form = toForm({ panel: { announcements: true } })
+    expect(form.announcements).toBe(true)
+    const body = fromForm(form) as { panel: Record<string, unknown> }
+    expect(body.panel.announcements).toBe(true)
+    expect((fromForm(toForm({})) as { panel: Record<string, unknown> }).panel.announcements).toBe(false)
+  })
+
   it('更新通道是二选一：位于服务标签页、热生效、原样回填并提交', () => {
     expect(tabOfField('update_channel')).toBe('service')
     expect(field('update_channel').kind).toBe('select')
@@ -163,5 +175,25 @@ describe('配置表单', () => {
       task_account_delay: '3s',
       task_account_jitter: '5s',
     })
+  })
+
+  it('调试模式在服务标签页：开关、热生效、回填与提交', () => {
+    expect(tabOfField('debug')).toBe('service')
+    expect(field('debug').path).toEqual(['debug'])
+    expect(field('debug').kind).toBe('switch')
+    expect(field('debug').restart).toBeFalsy()
+    const form = toForm({ debug: true })
+    expect(form.debug).toBe(true)
+    expect((fromForm(form) as { debug?: boolean }).debug).toBe(true)
+    expect((fromForm(toForm({})) as { debug?: boolean }).debug).toBe(false)
+  })
+
+  it('添加/导入立即签到在定时任务页：默认关闭、热生效、原样回填与提交', () => {
+    expect(tabOfField('checkin_on_add')).toBe('schedule')
+    expect(field('checkin_on_add').path).toEqual(['schedule', 'checkin_on_add'])
+    expect(field('checkin_on_add').kind).toBe('switch')
+    expect(field('checkin_on_add').restart).toBeFalsy()
+    expect((fromForm(toForm({})) as { schedule: Record<string, unknown> }).schedule.checkin_on_add).toBe(false)
+    expect((fromForm(toForm({ schedule: { checkin_on_add: true } })) as { schedule: Record<string, unknown> }).schedule.checkin_on_add).toBe(true)
   })
 })

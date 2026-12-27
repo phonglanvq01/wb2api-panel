@@ -44,6 +44,11 @@ type Config struct {
 	// 用在没有 /etc/resolv.conf 的环境（Android、精简容器）。WB2A_DNS（逗号分隔）覆盖。需重启。
 	DNSServers []string `json:"dns_servers,omitempty"`
 
+	// Debug 调试模式：额外输出排查用诊断日志（带 "DEBUG: " 前缀：选号、上游响应头耗时、
+	// 流首帧/结束、空闲看门狗掐流、取消来源等）。只打时序、计数、状态与取消来源，绝不
+	// 打印提示词、响应正文、请求头或令牌。默认 false；WB2A_DEBUG=1 覆盖。热生效。
+	Debug bool `json:"debug"`
+
 	// ModelRoutes 模型路由：按顺序匹配规则（只认 * 通配，不区分大小写），映射到单个 target 或按顺序兜底的 targets 候选池。
 	// 默认仅改写上游目录里没有的名字，开启 override_catalog 后目录已有同名模型也按本条调度；显式渠道前缀请求仅在规则 match 也显式写了前缀时才匹配。缺省为空（不路由），热生效。
 	ModelRoutes []livecfg.ModelRoute `json:"model_routes"`
@@ -68,6 +73,9 @@ type Config struct {
 		// UpdateChannel 更新通道（见 livecfg.UpdateChannel*）："stable" 仅正式版（缺省），
 		// "prerelease" 包含预发布版（alpha / beta / rc）。热生效（经 livecfg 快照）。
 		UpdateChannel string `json:"update_channel"`
+		// Announcements 每 15 分钟读取一次官方公告（主源 GitHub Raw，备用 jsDelivr），有新公告时面板弹窗提醒；缺省 true。
+		// 热生效（经 livecfg 快照）。
+		Announcements bool `json:"announcements"`
 	} `json:"panel"`
 
 	Logging struct {
@@ -147,7 +155,11 @@ type Config struct {
 		//   - 开关与取值解耦：禁用时仍保留用户显式配的小时，重新启用无需补配。
 		//   - 无需猜测哨兵（[-1] 之类），非法小时一律报错并提示改用本开关。
 		// 旧 config 里的该键因 JSON 未知字段而自然忽略，不报错。
-		CheckinEnabled   bool `json:"checkin_enabled"`   // 缺省 true；false = 关签到
+		CheckinEnabled bool `json:"checkin_enabled"` // 缺省 true；false = 关签到
+		// CheckinOnAdd 面板添加 / 导入账号完成后是否立即触发一次每日签到（缺省 false）。
+		// 默认关闭：新号入池后不再立刻紧接着发签到请求，交由定时签到错峰执行；
+		// 手动单号签到、余额查询与国际版注册/试用激活不受影响。热生效。
+		CheckinOnAdd     bool `json:"checkin_on_add"`
 		TravelEnabled    bool `json:"travel_enabled"`    // 缺省 true；false = 完全停猫猫旅行
 		ActivityEnabled  bool `json:"activity_enabled"`  // 缺省 true；false = 停活跃上报
 		KeepaliveEnabled bool `json:"keepalive_enabled"` // 缺省 true；false = 关 token 保活
@@ -222,18 +234,19 @@ type Config struct {
 		// 请求前两段对调（applicationName 国内版 WorkBuddy、国际版 workbuddy-ai）。
 		UserAgent string `json:"user_agent"`
 		// ClientVersion 桌面端版本（UA 的版本段、X-IDE-Version 与 X-Client-Version），两域共用一个值。
-		// 空 = 内置默认：国内版 5.13.1、国际版 5.12.5（官方安装包）。
+		// 空 = 内置默认：国内版 5.13.2、国际版 5.13.4（官方安装包）。
 		ClientVersion string `json:"client_version"`
-		// CliVersion 出站 UA 中 `CLI/<ver>` 段与 harnessMetadata 的版本。空 = 内置默认：国内版 2.185.0、国际版 2.181.0。
+		// CliVersion 出站 UA 中 `CLI/<ver>` 段与 harnessMetadata 的版本。空 = 内置默认：两域均为 2.185.0。
 		CliVersion string `json:"cli_version"`
 		// ClientName 对话请求的归属头 X-IDE-Name / X-IDE-Type 取值。空 = "WorkBuddy"，同官方
 		// 桌面端（带 X-Agent-Purpose 与 X-IDE-*）；配 "SaaS" 还原旧行为：对话不带这几个头，
 		// 后台服务的请求不设 UA。X-Product 不受影响，固定为官方的 "SaaS"。
 		ClientName string `json:"client_name"`
-		// DeviceToken 设备风控 Token（X-Device-Token 头）全局兜底；空 = 不注入。官方只在签到请求上
-		// 带它，网关同样只在签到（和小程序接口）上带。每号 auth 文件的 device_token 键优先于本项。
+		// DeviceToken 设备令牌（X-Device-Token 头）静态全局兜底；空 = 不注入。
+		// 解析按实时源优先：按号推送 API > device_token_file（外部实时文件/按号目录）>
+		// 全局推送 API > 账号文件里的 device_token > 本项。未配置时不发，绝不伪造。
 		DeviceToken string `json:"device_token"`
-		// DeviceTokenFile device token 文件路径兜底（宿主落盘的桌面端 token，5 分钟读取缓存）。
+		// DeviceTokenFile 外部实时设备令牌路径（5 秒热读缓存，单文件上限 4096 字节，支持单文件与按号目录 <dir>/<uid>.txt）。
 		DeviceTokenFile string `json:"device_token_file"`
 		// PassthroughIP 是否透传客户端 IP 给上游（默认 false，反代安全边界）。
 		PassthroughIP bool `json:"passthrough_ip"`
@@ -369,6 +382,7 @@ func Default() *Config {
 	c.Panel.PackageDetailLimit = 5
 	c.Panel.UpdateCheck = true
 	c.Panel.UpdateChannel = livecfg.UpdateChannelStable
+	c.Panel.Announcements = true
 	c.Logging.RequestArchiveEnabled = true
 	c.Logging.RequestRetentionDays = 7
 	c.Logging.RequestArchiveMaxMB = 100
@@ -599,6 +613,11 @@ func applyEnv(c *Config) {
 	}
 	if v := os.Getenv("WB2A_DNS"); v != "" {
 		c.DNSServers = strings.Split(v, ",")
+	}
+	if v := os.Getenv("WB2A_DEBUG"); v != "" {
+		if b, err := strconv.ParseBool(v); err == nil {
+			c.Debug = b
+		}
 	}
 	if v := os.Getenv("WB2A_SOFT_RATE"); v != "" {
 		c.Cooldown.SoftRate = v

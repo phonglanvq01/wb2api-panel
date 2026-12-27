@@ -368,6 +368,55 @@ export function livenessModels(
     .map((m) => m.id.slice(prefix.length))
 }
 
+/** 与后端 pool.ManualDisableReason 一致：面板人工禁用写的原因（全部测活跳过这类号） */
+export const MANUAL_DISABLE_REASON = 'manual disable (panel)'
+
+/** 会话彻底失效的禁用原因：这类账号在行上直接给「重新登录」而非「解冻」 */
+export const SESSION_DEAD_REASONS = new Set(['12153 session dead', 'refresh session dead'])
+
+/** 账号是否因登录态失效而禁用（应引导原账号重新登录，而非仅点解冻） */
+export function isSessionExpired(a: Pick<Account, 'disabled' | 'disabled_reason'>): boolean {
+  return !!a.disabled && SESSION_DEAD_REASONS.has(a.disabled_reason ?? '')
+}
+
+export interface BatchLivenessOption {
+  id: string
+  realms: ('cn' | 'global')[]
+}
+
+/**
+ * 批量／全部测活弹窗里可选的模型：合并目标账号各自可用的测活模型（去重并保持目录顺序），
+ * 同时记录该模型覆盖的域（cn / global），供国内外混选时提示仅单域可用的模型。
+ * accounts 为空时回落到全部 WorkBuddy 域目录（仍过滤渠道禁用与隐藏模型）。
+ */
+export function batchLivenessModels(
+  models: Model[],
+  accounts: readonly Pick<Account, 'realm' | 'enterprise' | 'groups' | 'blocked_models'>[],
+  ctx?: ModelBlockContext,
+): BatchLivenessOption[] {
+  const targets = accounts.length > 0 ? accounts : [{ realm: 'cn' }, { realm: 'global' }]
+  const byId = new Map<string, Set<'cn' | 'global'>>()
+  for (const a of targets) {
+    const realm: 'cn' | 'global' = a.realm === 'global' ? 'global' : 'cn'
+    for (const id of livenessModels(models, a, ctx)) {
+      let set = byId.get(id)
+      if (!set) {
+        set = new Set()
+        byId.set(id, set)
+      }
+      set.add(realm)
+    }
+  }
+  const out: BatchLivenessOption[] = []
+  for (const [id, set] of byId) {
+    const realms: ('cn' | 'global')[] = []
+    if (set.has('cn')) realms.push('cn')
+    if (set.has('global')) realms.push('global')
+    out.push({ id, realms })
+  }
+  return out
+}
+
 export interface ProviderBlockableAccount {
   groups?: readonly string[]
   blocked_models?: readonly string[]

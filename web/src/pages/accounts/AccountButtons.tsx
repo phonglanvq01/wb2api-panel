@@ -5,7 +5,7 @@
 import type { ReactNode } from 'react'
 import { Ellipsis } from '@gravity-ui/icons'
 import { Button, Dropdown, Label, Separator, Tooltip } from '@heroui/react'
-import { isFrozen, type Health } from '../../lib/accounts'
+import { isFrozen, isSessionExpired, type Health } from '../../lib/accounts'
 import type { Account } from '../../lib/types'
 import type { AccountAction } from './useAccountActions'
 
@@ -29,6 +29,7 @@ export function AccountButtons({ a, health, busy, run, nowrap, compact, extra }:
   busy: string | null
   run: (a: Account, action: AccountAction) => void
 }) {
+  const expired = isSessionExpired(a)
   const frozen = isFrozen(health)
   const canCheckin = !a.enterprise
   const canGrowthTasks = !a.enterprise && a.realm !== 'global'
@@ -51,11 +52,13 @@ export function AccountButtons({ a, health, busy, run, nowrap, compact, extra }:
     </Button>
   )
 
-  const recoveryBtn = frozen
-    ? btn('revive', '解冻', { variant: 'secondary', className: 'bg-accent-soft text-accent-soft-foreground' })
-    : a.paused
-      ? btn('resume', '恢复选号', { variant: 'secondary', className: 'bg-accent-soft text-accent-soft-foreground' })
-      : null
+  const recoveryBtn = expired
+    ? btn('relogin', '重新登录', { variant: 'secondary', className: 'bg-accent-soft text-accent-soft-foreground' })
+    : frozen
+      ? btn('revive', '解冻', { variant: 'secondary', className: 'bg-accent-soft text-accent-soft-foreground' })
+      : a.paused
+        ? btn('resume', '恢复选号', { variant: 'secondary', className: 'bg-accent-soft text-accent-soft-foreground' })
+        : null
 
   const moreMenu = (includeQuick: boolean) => (
     <Dropdown>
@@ -70,6 +73,7 @@ export function AccountButtons({ a, health, busy, run, nowrap, compact, extra }:
       </Button>
       <Dropdown.Popover placement="bottom end">
         <Dropdown.Menu onAction={(k) => run(a, k as AccountAction)}>
+          {!expired ? <Dropdown.Item id="relogin" textValue="重新登录"><Label>重新登录</Label></Dropdown.Item> : null}
           {includeQuick && canCheckin ? (
             <Dropdown.Item id="checkin" textValue={a.checkin_done ? '重新签到' : '签到'}>
               <Label>{a.checkin_done ? '重新签到（今日已签）' : '签到'}</Label>
@@ -144,6 +148,7 @@ export function AccountButtons({ a, health, busy, run, nowrap, compact, extra }:
         </Tooltip>
       )}
       {!a.disabled && btn('disable', '禁用')}
+      {!expired && btn('relogin', '重新登录')}
       {extra}
       {btn('remove', '移除', { className: 'text-danger' })}
     </div>

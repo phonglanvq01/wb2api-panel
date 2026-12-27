@@ -37,8 +37,11 @@ export interface Section {
   store?: StoreKind
 }
 
+export const CONFIG_TAB_IDS = ['service', 'schedule', 'pool', 'upstream', 'logs'] as const
+export type ConfigTabId = (typeof CONFIG_TAB_IDS)[number]
+
 export interface ConfigTab {
-  id: string
+  id: ConfigTabId
   label: string
   sections: Section[]
 }
@@ -67,6 +70,7 @@ export const CONFIG_TABS: ConfigTab[] = [
         { name: 'listen', path: ['listen'], label: '监听地址', kind: 'text', placeholder: ':7863', restart: true },
         { name: 'api_key', path: ['api_key'], label: 'API 密钥', kind: 'password', placeholder: '留空 = 不鉴权', hint: '保存时自动转成 SHA-256 哈希写盘，登录与调用仍用原明文密钥' },
         { name: 'agent_api_key', path: ['agent_api_key'], label: 'Agent API 密钥', kind: 'password', placeholder: '留空 = 停用 /agent 接口', hint: '独立于管理员 api_key，只用于 /agent/* 代理运维接口；明文保存，留空时 /agent/* 返回 403' },
+        toggle('debug', ['debug'], '调试模式', '打开后运行日志额外输出 DEBUG: 诊断信息（选号、上游响应头耗时、流首帧/结束、看门狗掐流、取消来源等），只含时序、计数、状态与取消来源，不含提示词、响应正文、请求头或令牌；保存即生效，排查完请关闭'),
         num('package_detail_limit', ['panel', 'package_detail_limit'], '单账号明细默认展示条数', '5', { min: 1, hint: '积分构成页按最早到期展示，其余未用完包聚合' }),
         toggle('update_check', ['panel', 'update_check'], '检查更新', '每 6 小时从 GitHub 读取一次更新日志，有新版本时在面板提醒；关闭后不再联网检查'),
         {
@@ -77,6 +81,7 @@ export const CONFIG_TABS: ConfigTab[] = [
             { id: 'prerelease', label: 'prerelease — 预发布版（含 alpha / beta / rc）' },
           ],
         },
+        toggle('announcements', ['panel', 'announcements'], '接收官方公告', '每 15 分钟从 GitHub 读取一次官方公告（失败时自动回退 jsDelivr 镜像），用于及时通知重要变更或故障提醒；关闭后不再联网拉取'),
       ],
     }],
   },
@@ -88,6 +93,7 @@ export const CONFIG_TABS: ConfigTab[] = [
         title: '自动签到',
         fields: [
           toggle('checkin_enabled', ['schedule', 'checkin_enabled'], '自动签到', '同时覆盖 WorkBuddy 账号与 Trae 国内版账号（当日已签自动跳过）；Qoder 与商汤小浣熊暂不支持自动签到'),
+          toggle('checkin_on_add', ['schedule', 'checkin_on_add'], '添加 / 导入账号后立即签到', '默认关闭：新号入池后不立即紧接着发签到请求，交由定时签到错峰执行；手动单号签到不受影响'),
           hours('checkin_hours', 'checkin_hours', '签到时点', '9, 21'),
         ],
       },

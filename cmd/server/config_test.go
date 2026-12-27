@@ -75,6 +75,24 @@ func TestPanelUpdateCheck(t *testing.T) {
 	}
 }
 
+func TestPanelAnnouncements(t *testing.T) {
+	// 官方公告缺省开启：键缺席时保持 true，只有显式 false 才关闭。
+	c, err := ParseConfig([]byte(`{"panel":{"package_detail_limit":5}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Panel.Announcements {
+		t.Fatal("announcements should default to true")
+	}
+	off, err := ParseConfig([]byte(`{"panel":{"announcements":false}}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if off.Panel.Announcements {
+		t.Fatal("explicit announcements=false should disable it")
+	}
+}
+
 func TestPanelUpdateChannel(t *testing.T) {
 	for raw, want := range map[string]string{
 		`{}`:                                        livecfg.UpdateChannelStable,
@@ -1247,5 +1265,37 @@ func TestLoadAutoHashesAPIKey(t *testing.T) {
 	disk, _ = os.ReadFile(fp2)
 	if strings.Contains(string(disk), "api_key_hash") || !strings.Contains(string(disk), `"sha256:`+h+`"`) {
 		t.Fatalf("legacy file not migrated: %s", disk)
+	}
+}
+
+// TestDebugConfigAndEnv 调试模式：配置 debug=true 生效，WB2A_DEBUG 环境变量覆盖配置。
+func TestDebugConfigAndEnv(t *testing.T) {
+	dir := t.TempDir()
+	fp := filepath.Join(dir, "c.json")
+	if err := os.WriteFile(fp, []byte(`{"debug":true}`), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	c, err := Load(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c.Debug {
+		t.Fatalf("debug=true 应生效")
+	}
+	t.Setenv("WB2A_DEBUG", "0")
+	c2, err := Load(fp)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c2.Debug {
+		t.Fatalf("WB2A_DEBUG=0 应覆盖配置里的 debug=true")
+	}
+	t.Setenv("WB2A_DEBUG", "1")
+	c3, err := Load("")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !c3.Debug {
+		t.Fatalf("WB2A_DEBUG=1 应打开调试模式")
 	}
 }

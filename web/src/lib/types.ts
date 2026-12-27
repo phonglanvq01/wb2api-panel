@@ -574,6 +574,10 @@ export interface LoginPoll {
   proxy?: ProxyAccount
   /** 号原来就在号池里，沿用了原来的代理绑定 */
   proxy_kept?: boolean
+  /** 原账号重新登录成功后仍处于禁用状态（如手动禁用或上游限制保留） */
+  still_disabled?: boolean
+  /** 仍处于禁用状态时的禁用原因 */
+  disabled_reason?: string
 }
 
 export interface ImportResp {
@@ -794,6 +798,41 @@ export interface SelfUpdateStatus {
   rolled_back?: string
   /** 优雅停机最长等待（秒） */
   grace_sec: number
+}
+
+/** 官方公告级别与行动按钮 */
+export type AnnouncementLevel = 'info' | 'warning' | 'danger'
+export type AnnouncementActionKind = 'url' | 'route' | 'open_update'
+
+export interface AnnouncementAction {
+  label: string
+  kind: AnnouncementActionKind
+  target?: string
+  primary?: boolean
+}
+
+export interface AnnouncementItem {
+  id: string
+  revision: number
+  title: string
+  level: AnnouncementLevel
+  urgent?: boolean
+  pinned?: boolean
+  summary?: string
+  body?: string
+  published_at?: string
+  starts_at?: string
+  expires_at?: string
+  actions?: AnnouncementAction[] | null
+}
+
+/** GET /panel/api/announcements：生效中的官方公告 */
+export interface AnnouncementsResp {
+  enabled: boolean
+  items: AnnouncementItem[] | null
+  source?: string
+  checked_at?: string
+  check_error?: string
 }
 
 /** 客户端密钥的用量上限，没设的项 = 不限 */
@@ -1057,4 +1096,24 @@ export interface ProxyInput {
   pool: string
   expires_at: string | null
   clear_expiry: boolean
+}
+
+/** 外部设备令牌（X-Device-Token）脱敏状态快照，绝不包含完整令牌正文 */
+export interface DeviceTokenStatus {
+  mode?: 'push_per_account' | 'push_global' | 'dir' | 'file' | 'config' | 'none'
+  source: 'push' | 'file' | 'config' | 'none'
+  ready: boolean
+  stale?: boolean
+  token_prefix?: string
+  token_len?: number
+  updated_at?: string
+  expires_at?: string
+  active_accounts?: number
+  hint?: string
+}
+
+export interface DeviceTokenRefreshResp {
+  ok: boolean
+  error?: string
+  status?: DeviceTokenStatus
 }

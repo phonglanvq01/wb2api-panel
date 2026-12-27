@@ -1,0 +1,34 @@
+{
+  "schema_version": 1,
+  "announcements": [
+    {
+      "id": "cn-401-device-token-notice",
+      "revision": 1,
+      "title": "About recent 401 / 12153 errors on the mainland edition and the external device token (X-Device-Token)",
+      "level": "warning",
+      "urgent": false,
+      "pinned": true,
+      "summary": "Recently some mainland-edition accounts have been seeing repeated 401 errors or 12153 failures on token refresh, related to upstream device verification (X-Device-Token) and abnormal retry patterns. This notice explains the symptoms, the project boundaries and the current troubleshooting advice.",
+      "body": "> **TL;DR**: international-edition accounts and mainland-edition accounts that are calling stably need **no changes**; only troubleshoot if a mainland-edition account frequently hits `401` / `12153`.\n\n### Symptoms and cause\n\n- Recently the upstream mainland edition has tightened session and device-side risk control; some accounts get `401` shortly after login or `12153 session dead` on refresh (the community often mentions device risk control / `X-Device-Token` verification).\n- Besides the device token, sharing session cache keys across multiple accounts, `prompt.mode=custom` combined with high-frequency automatic retries after client parse failures, and concurrent check-ins the moment an account joins the pool can also accelerate risk control triggers.\n\n### Project boundaries\n\n- This gateway itself **does not bundle, download or distribute** any third-party runtime or closed-source security component, and it **never forges** a device token.\n- Without an external device token configured, the gateway omits the `X-Device-Token` header by default, which does not affect basic operation or the lightweight Alpine image size.\n- To be clear: **adjusting prompts, request headers or attaching a device token cannot guarantee a 100% fix for mainland-edition `401` / `12153`**; the gateway will keep adding neutral protocol fields and per-account switch isolation.\n\n### Current advice\n\n1. **Check the client and gateway configuration**: check `prompt.mode` first so clients do not spin in tight retries when tool-call parsing fails; `schedule.checkin_on_add` is now off by default and check-ins are staggered by the scheduler.\n2. **Configure an external `X-Device-Token` if needed**: only for personal, legitimate accounts; use the gateway's neutral interface (`upstream.device_token_file` single-file / per-account directory hot read, or the authenticated push API `PUT /panel/api/device_token`); for multiple accounts, isolate per UID.\n3. **Recovering from an expired login**: the latest pre-release (`v1.16.2-beta.9`) supports clicking \"Re-login\" directly on the account's row in the account pool to replace the credentials in place, keeping the note, group, priority and usage records.",
+      "published_at": "2026-12-27T03:59:00Z",
+      "actions": [
+        {
+          "label": "Device token docs",
+          "kind": "url",
+          "target": "https://github.com/phonglanvq01/wb2api-panel/blob/main/docs/device-token.md",
+          "primary": true
+        },
+        {
+          "label": "Open upstream config",
+          "kind": "route",
+          "target": "/config?tab=upstream"
+        },
+        {
+          "label": "Troubleshooting thread (#38)",
+          "kind": "url",
+          "target": "https://github.com/yreidev/workbuddy2api-panel/issues/38"
+        }
+      ]
+    }
+  ]
+}
