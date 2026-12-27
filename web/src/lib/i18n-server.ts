@@ -515,6 +515,10 @@ export const SERVER_EN: Record<string, string> = {
   "按号目录已配置，但尚未检测到有效的 <uid>.txt 令牌文件": "Per-account directory configured, but no valid <uid>.txt token file was detected yet",
   "可选：通过 upstream.device_token_file（单文件或按号目录）或面板推送 API 注入外部设备令牌": "Optional: inject an external device token through upstream.device_token_file (single file or per-account directory) or the panel push API",
   "已配置 upstream.device_token_file，但当前文件不存在、为空或格式异常": "upstream.device_token_file is configured, but the file is currently missing, empty or malformed",
+  "按号目录模式未检测到该账号的 <uid>.txt（严格隔离，不会回退到其他来源）": "Per-account directory mode did not find this account's <uid>.txt (strictly isolated; no fallback to other sources)",
+  "来自账号凭证文件缓存（登录时落盘或手写）；配置外部实时文件或推送 API 后会优先使用实时令牌": "From the account credential file cache (written at login or manually); an external live file or push API takes priority once configured",
+  "已启用按号推送，但尚未向该账号推送令牌（不会回退到静态全局配置）": "Per-account push is enabled, but no token has been pushed for this account yet (no fallback to static global config)",
+  "当前未附带外部设备令牌（国内版调用稳定或国际版账号通常无需配置）": "No external device token attached (mainland-edition accounts calling stably or international-edition accounts usually need none)",
 }
 
 export const SERVER_TEMPLATES: [string, string][] = [
