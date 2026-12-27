@@ -8,20 +8,30 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
-## [1.16.2-beta.9] - 2026-12-27
+## [1.16.2-beta.10] - 2026-12-27
 
-Prerelease beta (English UI fork), backwards-compatible with `1.16.0-beta.19`. This release merges upstream `v1.16.2-beta.8` (`750ead6`) while keeping this fork's English UI, SHA-256 hashed admin `api_key`, separate `agent_api_key` / `/agent/*` API and the WorkBuddy logo.
+Prerelease beta (English UI fork), backwards-compatible with `1.16.0-beta.19`. This release merges upstream `v1.16.2-beta.9` (`70508fb`) while keeping this fork's English UI, SHA-256 hashed admin `api_key`, separate `agent_api_key` / `/agent/*` API and the WorkBuddy logo.
 
 ### Added
 
+- Synced upstream `70508fb` (1.16.2-beta.9): connection status card for the external device token (`X-Device-Token`) in "Config → Upstream & advanced" with hot-reloadable `upstream.device_token_file` path, and per-account device token match status in the account detail drawer with the new `GET /panel/api/accounts/{uid}/device_token` endpoint; see the `1.16.2-beta.9` entry below.
 - Synced upstream `750ead6` (1.16.2-beta.8): re-login directly on an existing account with identity verification, the external device token access document, global announcement pop-ups and announcement centre, external device token panel push API and per-account directory hot read, debug mode, TTFB and tokens/s in request records, liveness model selection for bulk / all tests, on-demand outbound gzip, and the session / 401 / refresh-token isolation and watchdog fixes; see the `1.16.2-beta.8` … `1.16.0-rc.1` entries below and the corresponding docs.
 
 ### Changed
 
-- English UI covers every string added by the new upstream features: the announcement pop-ups and announcement centre, the device token status in the add-account dialog, the re-login dialog and account actions, the debug mode / receive official announcements / check-in-on-add switches, the liveness model picker, and the TTFB and rate labels.
+- English UI covers every string added by the new upstream features: the announcement pop-ups and announcement centre, the device token status card and account drawer section, the re-login dialog and account actions, the debug mode / receive official announcements / check-in-on-add switches, the liveness model picker, and the TTFB and rate labels.
 - Backend messages added upstream (device token, announcements, re-login, liveness) are translated in `web/src/lib/i18n-server.ts` and regenerated into `internal/i18n/en_gen.go`.
-- Default announcement source URLs point to this fork (`phonglanvq01/wb2api-panel`), and `docs/announcements.json` is translated into English with links to this fork.
+- Default announcement source URLs and the device token documentation link point to this fork (`phonglanvq01/wb2api-panel`), and `docs/announcements.json` is translated into English with links to this fork.
 - `README.md` and `README.zh.md` follow upstream's neutral wording (external device token row, experimental multi-platform scope, rights-holder notice) while keeping this fork's WorkBuddy logo, English-first README and install-script note.
+
+## [1.16.2-beta.9] - 2026-12-27
+
+Prerelease test build, backwards-compatible with `1.16.1` and earlier `1.16.2-beta.*`; no configuration changes are needed after upgrading, and existing account credentials, API keys and log data are preserved as-is. Docker images are pushed only with the full version tag `1.16.2-beta.9` (`linux/amd64` and `linux/arm64`); the pinned download links and `latest` still point to `1.16.1`; after switching the panel's update channel to `prerelease`, you can detect and one-click update to this version.
+
+### Added
+
+- **The panel's "Config → Upstream & advanced" adds an external device token connection status card and a hot device token path setting**: the top shows the global connection status, active mode, masked prefix and byte length, accounts covered, last update and TTL expiry, with "Check now", a confirmed "Clear push" and a copyable placeholder push `curl`; on the same page, "Outbound requests → External device token path" (`upstream.device_token_file`) takes effect immediately on save by clearing the file cache without restarting the gateway, and clearing it removes the path. See [External device token access](device-token.md#五面板自检与常见排查).
+- **The panel's account detail drawer adds per-account external device token match status and a check endpoint**: the new `GET /panel/api/accounts/{uid}/device_token` shows, strictly following the gateway's real outbound priority, whether the account matches per-account push, per-account directory, single file, global push, account credential cache or static config; explicitly notes a miss for per-account directory / per-account push; supports "Check now", copying the account's own push `curl` and a confirmed clear of the account's memory push (only masked information is shown, the plaintext is never echoed).
 
 ## [1.16.2-beta.8] - 2026-12-27
 
