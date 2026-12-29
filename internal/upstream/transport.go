@@ -52,10 +52,12 @@ const (
 	responseHeaderTimeout = 60 * time.Second
 )
 
-// maxIdleConns / maxIdleConnsPerHost 连接池容量（既有值，一并集中定义）。
+// maxIdleConns / maxIdleConnsPerHost 连接池容量。PerHost 从 20 提到 100：1000 账号的后台任务
+// （签到/保活/余额/任务队列，并发上限 8–16）与 chat 流量都用同一个 host，20 条空闲连接会让
+// 突发请求反复新建 TLS（uTLS 握手是毫秒级 CPU），把并发压成排队。
 const (
-	maxIdleConns        = 100
-	maxIdleConnsPerHost = 20
+	maxIdleConns        = 200
+	maxIdleConnsPerHost = 100
 )
 
 // newDialer 构造出站拨号器（DialContext 的 Timeout/KeepAlive 参数集中于此，

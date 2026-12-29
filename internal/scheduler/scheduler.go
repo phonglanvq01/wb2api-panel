@@ -644,8 +644,9 @@ var taskRetryDelay = 3 * time.Second
 // taskMaxRetries 签到/保活瞬时错误最大重试次数。
 const taskMaxRetries = 2
 
-// balanceRefreshConcurrency 余额刷新最大并发数，避免全池同时建连打爆容器 DNS 或上游。
-const balanceRefreshConcurrency = 3
+// balanceRefreshConcurrency 余额刷新最大并发数。3 → 8：1000 账号时 3 并发 + 2–5 s 账号间隔
+// 一轮要 30+ 分钟，和下一轮/签到/保活叠在一起停不下来；8 仍是温和并发（远低于触发风控的量级）。
+const balanceRefreshConcurrency = 8
 
 // isSoftRateError 判断错误是否为上游 429 软限流（ErrSoftRate）。
 // 签到与余额查询内部已由 upstream.retryBillingTransient 处理 5xx/网络重试，调度层只补 429 退避，避免嵌套放大。
