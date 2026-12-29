@@ -74,6 +74,10 @@ type Config struct {
 	// 已绑定会话的续用仍按 AvailableForModel 校验，免得免费号一出现就把会话全挪走。
 	// nil 时分配也用 AvailableForModel。
 	AssignableForModel func(model, realm string, skip map[string]bool) []string
+	// CheckAvailable 单号可用性校验（可选快路径）：等价于 uid ∈ AvailableForModel(model, realm, skip)。
+	// 注入后，绑定命中且未过期时直接问这一个号（O(1)），不再为每次请求构造整池候选列表
+	// （1000 账号时 AvailableForModel 一次是 0.4–2 ms + 160 KB 分配）。未注入时回落旧路径。
+	CheckAvailable func(uid, model, realm string, skip map[string]bool) bool
 }
 
 // Router 会话粘性路由器。
@@ -189,19 +193,27 @@ func (r *Router) Resolve(key string) (string, bool) {
 // 可用性校验，会话会被钉在一个"对当前模型不可用"的号上反复失败。
 func (r *Router) ResolveForModel(key, model, realm string, skip map[string]bool) (string, bool) {
 	now := time.Now()
-	available := r.availableSet(model, realm, skip)
 
 	// ── Fast path: RLock 快查 ──────────────────────────────
 	r.mu.RLock()
 	e, found := r.entries[key]
 	r.mu.RUnlock()
 	if found && !expired(e, now, r.cfg.TTL) {
-		if available[e.uid] {
-			r.touch(key, e.uid, now)
-			return e.uid, true
+		if check := r.cfg.CheckAvailable; check != nil {
+			if check(e.uid, model, realm, skip) {
+				r.touch(key, e.uid, now)
+				return e.uid, true
+			}
+		} else {
+			// 没注入单号校验：旧路径，构造整池可用集合再查。
+			if r.availableSet(model, realm, skip)[e.uid] {
+				r.touch(key, e.uid, now)
+				return e.uid, true
+			}
 		}
 		// 绑定号已冷却/占满 → 失效，落入慢路径重分配。
 	}
+	available := r.availableSet(model, realm, skip)
 
 	// ── Slow path: 写锁 re-check 后分配 ────────────────────
 	r.mu.Lock()
