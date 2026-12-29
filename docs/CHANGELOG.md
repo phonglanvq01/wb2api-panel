@@ -8,6 +8,18 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.16.2-beta.11] - 2026-12-29
+
+Prerelease beta (English UI fork), backwards-compatible with `1.16.2-beta.10`. No configuration changes are needed after upgrading; account credentials, API keys and log data are preserved as-is.
+
+### Changed
+
+- Large account pools (around 1000 accounts) are much less sluggish when background tasks run: pool state is serialized and written to disk outside the pool lock, batch removal writes the state file once, account selection no longer re-sorts and re-scans the whole pool on every pick, the sticky-session fast path checks only the bound account, model-catalog lookups use a cached union, background task scans and queues are concurrency-limited, and the panel's JSON responses are gzip-compressed (the accounts overview shrinks from roughly 840 KB to about 60 KB).
+- The panel UI is lighter with big pools: the credit earnings page no longer subscribes to the account list once per table row and paginates both tables, the task centre paginates accounts, and the request log defaults to the last 24 hours instead of all history.
+- Usage snapshots are cached until the underlying data changes, so reopening the usage page no longer re-aggregates every bucket each time.
+- Runtime logs, task logs and startup messages are translated to English in the English UI: all gateway log templates now have English translations, the log level filter recognises the English keywords, and `DEBUG: ` lines are translated too.
+- Background balance refresh and liveness concurrency raised (3→8 and 2→8) and the outbound connection pool keeps more idle connections (20→100), so large-pool tasks no longer queue behind connection setup.
+
 ## [1.16.2-beta.10] - 2026-12-27
 
 Prerelease beta (English UI fork), backwards-compatible with `1.16.0-beta.19`. This release merges upstream `v1.16.2-beta.9` (`70508fb`) while keeping this fork's English UI, SHA-256 hashed admin `api_key`, separate `agent_api_key` / `/agent/*` API and the WorkBuddy logo.
