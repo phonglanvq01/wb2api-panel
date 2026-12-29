@@ -8,6 +8,15 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.16.2-beta.12] - 2026-12-29
+
+Prerelease beta (English UI fork), backwards-compatible with `1.16.2-beta.11`. No configuration changes are needed after upgrading; account credentials, API keys and log data are preserved as-is.
+
+### Changed
+
+- Every remaining backend log line and error message is now translated to English in the English UI: task and runtime logs, announcement fetching, proxy pool and proxy parsing, self-update, the log archive, and the `login` / `signin` / `credit` command-line tools, including the error text nested inside log lines (for example `checkin <uid>(<nick>): ...` and `travel <uid>(<nick>): ...`).
+- CI no longer builds or publishes a Docker image to GHCR: the Docker image is built locally from the repository's `Dockerfile` / `docker-compose.yml` (`docker compose up -d --build`). The panel's manual upgrade instructions, the README and the deployment and release docs were updated accordingly.
+
 ## [1.16.2-beta.11] - 2026-12-29
 
 Prerelease beta (English UI fork), backwards-compatible with `1.16.2-beta.10`. No configuration changes are needed after upgrading; account credentials, API keys and log data are preserved as-is.
