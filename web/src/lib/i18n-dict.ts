@@ -1892,6 +1892,7 @@ export const EN: Record<string, string> = {
   "个账号": " accounts",
   "个平台账号": " platform accounts",
   "条历史记录": " history entries",
+  "笔": " entries",
   "个账号明细": " account details",
   "个代理": " proxies",
   "取消本页": "Deselect page",

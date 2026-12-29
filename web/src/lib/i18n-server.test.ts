@@ -94,3 +94,23 @@ describe('localized helper and upstream content', () => {
     )
   })
 })
+
+describe('runtime log translation (DEBUG prefix + log templates)', () => {
+  it('translates debug log lines with the DEBUG: prefix intact', () => {
+    useEnglish()
+    expect(translateServerText('DEBUG: [upstream] idle watchdog fired: 已静默 30s（idle_timeout=5m），取消派生的上游 ctx')).toBe(
+      'DEBUG: [upstream] idle watchdog fired: silent for 30s (idle_timeout=5m), cancelling the derived upstream ctx',
+    )
+  })
+
+  it('translates common scheduler/panel log lines', () => {
+    useEnglish()
+    expect(translateServerText('checkin u1(nick): 签到成功')).toBe('checkin u1(nick): check-in succeeded')
+    expect(translateServerText('panel: 队列扫描完成：全部账号待办 7 项')).toBe(
+      'panel: queue scan finished: 7 pending items across all accounts',
+    )
+    expect(translateServerText('scheduler: 槽位 09:00 随机延迟 12s 后启动')).toBe(
+      'scheduler: slot 09:00 starting after a random delay of 12s',
+    )
+  })
+})

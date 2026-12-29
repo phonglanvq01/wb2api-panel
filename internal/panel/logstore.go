@@ -45,11 +45,15 @@ func (p *Panel) archiveLogLine(e LogEntry) {
 }
 
 // logLevelOf 与面板 lib/logs.ts 的 logLevel 同一口径：靠关键字判级别（区分大小写）。
+// 英文关键词与 lib/logs.ts 新增的一致（failed/failure/cooling/breaker/circuit）：
+// 面板把后端日志翻成英文后，级别筛选要靠这些词才不会被当成 info。
 func logLevelOf(text string) string {
 	switch {
-	case strings.Contains(text, "error") || strings.Contains(text, "失败") || strings.Contains(text, "错误"):
+	case strings.Contains(text, "error") || strings.Contains(text, "failed") || strings.Contains(text, "failure") ||
+		strings.Contains(text, "失败") || strings.Contains(text, "错误"):
 		return "error"
-	case strings.Contains(text, "warn") || strings.Contains(text, "冷却") || strings.Contains(text, "熔断"):
+	case strings.Contains(text, "warn") || strings.Contains(text, "cooling") || strings.Contains(text, "breaker") ||
+		strings.Contains(text, "circuit") || strings.Contains(text, "冷却") || strings.Contains(text, "熔断"):
 		return "warn"
 	}
 	return "info"

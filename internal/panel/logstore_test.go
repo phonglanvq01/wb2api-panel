@@ -105,6 +105,10 @@ func TestMatchLevel(t *testing.T) {
 		{"签到失败", "warn", true},
 		{"签到成功", "warn", false},
 		{"签到成功", "", true},
+		// 服务端日志翻成英文后按英文关键词判级
+		{"checkin u1: check-in failed", "error", true},
+		{"scheduler: only tests cooling/breaker accounts", "warn", true},
+		{"panel: queue scan finished", "warn", false},
 		{"ERROR 大写不算", "error", false}, // 与前端正则一样区分大小写
 	}
 	for _, c := range cases {

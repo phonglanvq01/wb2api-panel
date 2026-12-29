@@ -18,6 +18,9 @@ describe('logs', () => {
     expect(logLevel('upstream error 502')).toBe('error')
     expect(logLevel('熔断 30m')).toBe('warn')
     expect(logLevel('ok')).toBe('info')
+    // 服务端日志翻成英文后按英文关键词判级
+    expect(logLevel('checkin u1: check-in failed')).toBe('error')
+    expect(logLevel('scheduler: cooling accounts')).toBe('warn')
   })
 
   it('频道、级别、关键字组合筛选', () => {
