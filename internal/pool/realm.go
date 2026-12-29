@@ -7,7 +7,6 @@ package pool
 
 import (
 	"log"
-	"slices"
 	"sort"
 	"time"
 )
@@ -137,11 +136,55 @@ func (p *Pool) servableEntriesLocked(model, realm string, skip map[string]bool, 
 }
 
 // InTopTier 号此刻在不在这个请求能用的最高优先级那一层里（同会话粘性的候选，skip 里的号不算）。换号时先回
-// 这段对话用过的号，也只回这一层的。
+// 这段对话用过的号，也只回这一层的。单趟扫描、不分配、不排序（原来走 servableEntriesLocked 再 ContainsFunc：
+// 1000 账号要建整张切片 + sort.Slice 反射排序，每请求多次调用一次就吃掉几百微秒）。
 func (p *Pool) InTopTier(uid, model, realm string, skip map[string]bool) bool {
 	p.mu.RLock()
 	defer p.mu.RUnlock()
-	return slices.ContainsFunc(p.servableEntriesLocked(model, realm, skip, time.Now()), func(e *entry) bool { return e.a.UID == uid })
+	e, ok := p.byUID[uid]
+	if !ok || skip[uid] || (realm != "" && e.a.Realm() != realm) {
+		return false
+	}
+	now := time.Now()
+	if !p.servableFor(e, now, model) || p.busy(e, now) {
+		return false
+	}
+	// 全池 priority 都为 0（默认、绝大多数池）时所有可服务号同层，直接就是最高层，
+	// 不用扫整池（topPriorityLocked 在全员同层且至少一个未被积分保底拦着时保留同层全部，
+	// 全被拦着时也原样返回——两种结果都包含 e）。
+	if p.nonZeroPriority == 0 {
+		return true
+	}
+	// 最高优先级层的判定与 topPriorityLocked 同口径：只看此刻能接请求且未被积分保底拦着的号；
+	// 一个都没有（全被保底拦着）时 topPriorityLocked 原样返回，层级不筛。
+	best, found := 0, false
+	for id, c := range p.byUID {
+		if skip[id] || (realm != "" && c.a.Realm() != realm) {
+			continue
+		}
+		if !p.servableFor(c, now, model) || p.busy(c, now) {
+			continue
+		}
+		if p.floorBlockedForRealmModel(c, model, realm, now) {
+			continue
+		}
+		if !found || c.priority < best {
+			best, found = c.priority, true
+		}
+	}
+	if !found {
+		return true
+	}
+	return e.priority == best
+}
+
+// AvailableUIDForModelRealm 报告 uid 是否在 WeightedAvailableUIDsForModelRealm 同一口径的可用集合里：
+// 单号成员判断（会话粘性快路径用），不构造整池候选切片。语义等价于 InTopTier。
+func (p *Pool) AvailableUIDForModelRealm(uid, model, realm string, skip map[string]bool) bool {
+	if p == nil || uid == "" {
+		return false
+	}
+	return p.InTopTier(uid, model, realm, skip)
 }
 
 // weightedUIDsLocked 把账号展开成带虚拟实例权重的 UID 列表（快过期账号出现

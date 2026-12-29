@@ -240,6 +240,13 @@ func (p *Pool) SetPriority(uid string, n int) bool {
 		return false
 	}
 	if e.priority != n {
+		if (e.priority == 0) != (n == 0) {
+			if n != 0 {
+				p.nonZeroPriority++
+			} else {
+				p.nonZeroPriority--
+			}
+		}
 		e.priority = n
 		p.dirty.Store(true)
 	}

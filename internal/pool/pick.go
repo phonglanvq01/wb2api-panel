@@ -8,8 +8,9 @@ package pool
 import (
 	"log"
 	"math/rand/v2"
-	"sort"
+	"slices"
 	"strconv"
+	"strings"
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
@@ -59,14 +60,18 @@ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
 	// 触底 + 收费（本地实测台账 或 上游目录倍率）即拦；免费/未知倍率不受限。
 	floorBlocked := func(e *entry) bool { return p.floorBlockedForRealmModel(e, reqModel, realm, now) }
 	var cands []*entry
+	// 过期模型冷却/成本台账的惰性清理按池级节流（每 pruneInterval 一次，或首次）：1000 账号 × 每号
+	// 10 个成本观测时逐 pick 全量遍历是 ~18% 的选号 CPU（profile 实测），而清理只是防 map 无界增长，
+	// 不需要每个 pick 都做。首次调用必扫（测试与启动语义不变）。
+	prune := p.shouldPruneLocked(now)
 	for uid, e := range p.byUID {
 		if tried != nil && tried[uid] {
 			continue
 		}
-		// 惰性清理过期的模型级冷却与成本台账（两者的 map 都不无限膨胀；
-		// status 只读遍历天然跳过过期项，但内存条目必须在此真正删除）。
-		e.pruneExpiredModelCooldowns(now)
-		e.pruneExpiredModelCosts(now)
+		if prune {
+			e.pruneExpiredModelCooldowns(now)
+			e.pruneExpiredModelCosts(now)
+		}
 		if !healthyOf(e) {
 			continue
 		}
@@ -96,7 +101,19 @@ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
 		}
 	}
 	// 成本分层与条件探索见 effectiveCostTierLocked：只保留生效层的候选。
-	bestTier, explored := p.effectiveCostTierLocked(cands, reqModel, realm, now)
+	// 每候选的 (tier, cost1k) 只算一次：分层判定与下面的权重排序共用这一份，避免
+	// effectiveCostTierLocked 两趟（best + hasTier1）加后面一趟共 3 次 modelCostOf。
+	tiers := make([]int, len(cands))
+	costs := make([]float64, len(cands))
+	bestTier := 2
+	for i, e := range cands {
+		ti, ci := e.costTierOf(reqModel, now)
+		tiers[i], costs[i] = ti, ci
+		if ti < bestTier {
+			bestTier = ti
+		}
+	}
+	bestTier, explored := p.effectiveCostTierFromTiersLocked(tiers, bestTier, reqModel, realm, now)
 	// 权重只算一次：顶 5 截断要排序，若在 sort 比较器里现算 weightOf 会翻成 O(n log n) 次
 	// 冗余浮点计算（46 账号约 500 次）。先做 O(n) 预计算，再按 (权重, uid) 排序。
 	// costTier/modelCostOf 同样每候选只算一次（存入 tier/cost1k），比较器只读缓存字段。
@@ -107,10 +124,9 @@ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
 		cost1k float64
 	}
 	ws := make([]weighted, 0, len(cands))
-	for _, e := range cands {
-		ti, ci := e.costTierOf(reqModel, now)
-		if ti == bestTier {
-			ws = append(ws, weighted{e: e, w: p.routingWeightOf(e, maxCredits, now), tier: ti, cost1k: ci})
+	for i, e := range cands {
+		if tiers[i] == bestTier {
+			ws = append(ws, weighted{e: e, w: p.routingWeightOf(e, maxCredits, now), tier: tiers[i], cost1k: costs[i]})
 		}
 	}
 	// 等权重洗牌：仅当存在权重相等且候选数超过 top5 时，才对 ws 做 Fisher-Yates
@@ -132,16 +148,25 @@ func (p *Pool) pick(tried map[string]bool, reqModel, realm string) *auth.Auth {
 			shuf.Shuffle(len(ws), func(i, j int) { ws[i], ws[j] = ws[j], ws[i] })
 		}
 	}
-	sort.SliceStable(ws, func(i, j int) bool {
+	// slices.SortFunc 替代 sort.SliceStable：后者走 reflect.Swapper，1000 个候选的排序在
+	// profile 里占 ~35%（symMerge/rotate/typedmemmove）。(cost1k, w, uid) 已是全序（uid 唯一），
+	// 不依赖稳定性。
+	slices.SortFunc(ws, func(a, b weighted) int {
 		// costTier 硬过滤后 ws 全员同层，但仍按 cost1k 升序排（tier 2 层内单价低者
 		// 在前；tier 0/1 层 cost1k 恒 0，本比较退化为权重比较）——读缓存字段不现算。
-		if ws[i].cost1k != ws[j].cost1k {
-			return ws[i].cost1k < ws[j].cost1k // 收费层：单价低的在前
+		if a.cost1k != b.cost1k {
+			if a.cost1k < b.cost1k {
+				return -1 // 收费层：单价低的在前
+			}
+			return 1
 		}
-		if ws[i].w != ws[j].w {
-			return ws[i].w > ws[j].w
+		if a.w != b.w {
+			if a.w > b.w {
+				return -1
+			}
+			return 1
 		}
-		return ws[i].e.a.UID < ws[j].e.a.UID // 稳定兜底（洗牌后此项几乎不触发）
+		return strings.Compare(a.e.a.UID, b.e.a.UID) // 全序兜底（洗牌后此项几乎不触发）
 	})
 	cands = cands[:0]
 	for _, c := range ws {
@@ -231,18 +256,43 @@ func (p *Pool) effectiveCostTierLocked(cands []*entry, reqModel, realm string, n
 			best = ti
 		}
 	}
-	if p.costExploreInterval <= 0 || best != 0 || reqModel == "" {
-		return best, false
-	}
 	hasTier1 := false
-	for _, e := range cands {
-		if ti, _ := e.costTierOf(reqModel, now); ti == 1 {
+	if p.costExploreInterval > 0 && best == 0 && reqModel != "" {
+		hasTier1 = hasTier(cands, reqModel, now)
+	}
+	return p.finishCostTierLocked(cands != nil, hasTier1, best, reqModel, realm, now)
+}
+
+// effectiveCostTierFromTiersLocked 同 effectiveCostTierLocked，但分层结果已由调用方预计算
+// （pick 的 O(n) 预扫描），只做条件探索判定。
+func (p *Pool) effectiveCostTierFromTiersLocked(tiers []int, best int, reqModel, realm string, now time.Time) (int, bool) {
+	hasTier1 := false
+	for _, ti := range tiers {
+		if ti == 1 {
 			hasTier1 = true
 			break
 		}
 	}
+	return p.finishCostTierLocked(true, hasTier1, best, reqModel, realm, now)
+}
+
+func hasTier(cands []*entry, reqModel string, now time.Time) bool {
+	for _, e := range cands {
+		if ti, _ := e.costTierOf(reqModel, now); ti == 1 {
+			return true
+		}
+	}
+	return false
+}
+
+// finishCostTierLocked 条件探索判定（issue #136 方案 a′）：tier 0 垄断且存在 tier 1 候选且距上次
+// 探索 ≥ 窗口时把生效层切成 tier 1-only（搭车改道）。调用方持 p.mu 写锁。
+func (p *Pool) finishCostTierLocked(hasCands, hasTier1 bool, best int, reqModel, realm string, now time.Time) (int, bool) {
+	if p.costExploreInterval <= 0 || best != 0 || reqModel == "" || !hasCands || !hasTier1 {
+		return best, false
+	}
 	key := realm + "\x1f" + reqModel
-	if hasTier1 && now.Sub(p.exploreLast[key]) >= p.costExploreInterval {
+	if now.Sub(p.exploreLast[key]) >= p.costExploreInterval {
 		p.exploreLast[key] = now
 		p.costExploreEvents++
 		return 1, true
@@ -465,3 +515,16 @@ func (p *Pool) routingWeightOf(e *entry, maxCredits int64, now time.Time) float6
 }
 
 // SetCredits 更新账号余额。
+
+// pruneInterval 过期 modelCooldowns/modelCost 的惰性清理间隔（池级节流）。
+const pruneInterval = time.Minute
+
+// shouldPruneLocked 报告本次 pick 要不要做过期账本清理（池级节流：首次或距上次 ≥ pruneInterval）。
+// 调用方持 p.mu 写锁。
+func (p *Pool) shouldPruneLocked(now time.Time) bool {
+	if !p.pruneLast.IsZero() && now.Sub(p.pruneLast) < pruneInterval {
+		return false
+	}
+	p.pruneLast = now
+	return true
+}

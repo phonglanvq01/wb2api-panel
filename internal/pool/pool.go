@@ -19,6 +19,9 @@ import (
 type Pool struct {
 	mu    sync.RWMutex
 	byUID map[string]*entry
+	// persistMu 串行化 state.json 落盘（写 .tmp + rename）与 Redis 镜像。I/O 不持 p.mu：
+	// 序列化 2.6 MB + 写盘要 20–30 ms，持着池写锁做会把选号和所有读接口一起堵住。
+	persistMu sync.Mutex
 	// groups 账号分组（见 groups.go），随状态文件持久化。
 	groups  []Group
 	stateFp string
@@ -107,6 +110,12 @@ type Pool struct {
 	// persistFails 本地 state.json 连续落盘失败计数（仅 saveLocked 在持锁下读写，无需 atomic）。
 	// 用于落盘失败的日志节流：首败/每 N 次提醒/恢复各打一条，避免磁盘满时刷屏。
 	persistFails int
+	// nonZeroPriority 池内 priority != 0 的账号数（p.mu 保护；SetPriority/加载/删除时维护）。
+	// InTopTier 在它为 0 时可跳过整池优先级扫描（所有号同层，无需找最高层）。
+	nonZeroPriority int
+	// pruneLast 上次在 pick 写锁路径惰性清理过期 modelCooldowns/modelCost 的时刻（仅 pick 写锁读写）。
+	// 池级节流：每 pruneInterval 清一次即可（原来每个 pick 逐账号全量遍历，1000 账号约 18% 选号 CPU）。
+	pruneLast time.Time
 	// pickSeq 单调递增的选号序号：每次 pick 选中账号时自增并记到 entry.usedSeq，
 	// 为 LRU 兜底/防惊群提供与 time.Now() 精度无关的严格全序（Windows ~0.5ms 精度下
 	// lastUsed 墙钟会全等）。仅 pick 写锁路径读写，无需 atomic。
@@ -468,21 +477,28 @@ func (p *Pool) Add(a *auth.Auth) {
 // 剔除结果持久化回 state.json，避免已删账号在下次启动时被 load() 复活。
 func (p *Pool) SyncToDir(auths []*auth.Auth) {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	seen := make(map[string]bool, len(auths))
 	for _, a := range auths {
 		seen[a.UID] = true
 		p.upsertLocked(a)
 	}
 	changed := false
-	for uid := range p.byUID {
+	for uid, e := range p.byUID {
 		if !seen[uid] {
+			if e.priority != 0 {
+				p.nonZeroPriority--
+			}
 			delete(p.byUID, uid)
 			changed = true
 		}
 	}
-	if changed {
-		p.saveLocked()
+	var sf stateFile
+	if changed && p.stateFp != "" {
+		sf = p.stateOverviewLocked()
+	}
+	p.mu.Unlock()
+	if changed && p.stateFp != "" {
+		p.persistState(sf)
 	}
 }
 
@@ -491,18 +507,65 @@ func (p *Pool) SyncToDir(auths []*auth.Auth) {
 // 在途请求的 Release 对已删条目是 no-op，无需等待。
 func (p *Pool) Remove(uid string) *auth.Auth {
 	p.mu.Lock()
-	defer p.mu.Unlock()
 	e, ok := p.byUID[uid]
 	if !ok {
+		p.mu.Unlock()
 		return nil
+	}
+	if e.priority != 0 {
+		p.nonZeroPriority--
 	}
 	if e.a != nil {
 		e.a.Retire()
 	}
 	delete(p.byUID, uid)
 	p.dirty.Store(true)
-	p.saveLocked()
+	var sf stateFile
+	hasSnap := p.stateFp != ""
+	if hasSnap {
+		sf = p.stateOverviewLocked()
+	}
+	p.mu.Unlock()
+	if hasSnap {
+		p.persistState(sf)
+	}
 	return e.a
+}
+
+// RemoveBatch 批量移除账号并只落盘一次：逐个 Remove 时每删一号都会把 1000 账号的 state.json
+// 重新收一遍再写盘（1000 号 × ~25 ms ≈ 25 s 的池写锁与文件 I/O），批量移除时用这个。
+func (p *Pool) RemoveBatch(uids []string) []*auth.Auth {
+	p.mu.Lock()
+	var removed []*auth.Auth
+	for _, uid := range uids {
+		e, ok := p.byUID[uid]
+		if !ok {
+			continue
+		}
+		if e.priority != 0 {
+			p.nonZeroPriority--
+		}
+		if e.a != nil {
+			e.a.Retire()
+			removed = append(removed, e.a)
+		}
+		delete(p.byUID, uid)
+	}
+	if len(removed) == 0 {
+		p.mu.Unlock()
+		return nil
+	}
+	p.dirty.Store(true)
+	var sf stateFile
+	hasSnap := p.stateFp != ""
+	if hasSnap {
+		sf = p.stateOverviewLocked()
+	}
+	p.mu.Unlock()
+	if hasSnap {
+		p.persistState(sf)
+	}
+	return removed
 }
 
 // upsertLocked 更新或插入单个账号；已存在则只换凭证、保留 credits/cooling 状态。

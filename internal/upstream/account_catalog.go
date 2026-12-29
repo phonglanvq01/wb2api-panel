@@ -67,6 +67,7 @@ func (c *Client) storeAccountCatalog(a *auth.Auth, infos []ModelInfo) {
 		c.accountCatalogs = make(map[string]accountCatalog)
 	}
 	c.accountCatalogs[a.UID] = accountCatalog{realm: a.Realm(), infos: infos, set: set, fetched: time.Now()}
+	c.catalogVersion++
 }
 
 // AccountCatalogFetched 返回该号目录最近一次拉到的时间；没有目录时 ok=false。
@@ -81,10 +82,15 @@ func (c *Client) AccountCatalogFetched(uid string) (time.Time, bool) {
 func (c *Client) PruneAccountCatalogs(keep map[string]bool) {
 	c.accountMu.Lock()
 	defer c.accountMu.Unlock()
+	changed := false
 	for uid := range c.accountCatalogs {
 		if !keep[uid] {
 			delete(c.accountCatalogs, uid)
+			changed = true
 		}
+	}
+	if changed {
+		c.catalogVersion++
 	}
 }
 
@@ -126,15 +132,38 @@ func (c *Client) knownInRealm(realm, model string) bool {
 }
 
 // accountCatalogsHave 该域有没有哪个企业号的目录里有这个模型。
+// 走增量维护的「域 → 模型」并集缓存：ServesModel 在选号热路径上被每个候选账号调用一次，
+// 原实现在每个候选上再遍历全部企业号目录（1000 号 × 100 企业号目录 = 每次 pick 10 万次 map 查找）。
+// 并集只在 catalogVersion 变化（store/prune 更新目录）时重建。
 func (c *Client) accountCatalogsHave(realm, model string) bool {
+	rk := realmKey(realm)
 	c.accountMu.RLock()
-	defer c.accountMu.RUnlock()
-	for _, cat := range c.accountCatalogs {
-		if realmKey(cat.realm) == realmKey(realm) && cat.set[model] {
-			return true
-		}
+	if c.catalogUnion != nil && c.catalogUnionVer == c.catalogVersion {
+		hit := c.catalogUnion[rk][model]
+		c.accountMu.RUnlock()
+		return hit
 	}
-	return false
+	c.accountMu.RUnlock()
+
+	c.accountMu.Lock()
+	defer c.accountMu.Unlock()
+	if c.catalogUnion == nil || c.catalogUnionVer != c.catalogVersion {
+		union := make(map[string]map[string]bool)
+		for _, cat := range c.accountCatalogs {
+			k := realmKey(cat.realm)
+			u := union[k]
+			if u == nil {
+				u = make(map[string]bool, len(cat.set))
+				union[k] = u
+			}
+			for m := range cat.set {
+				u[m] = true
+			}
+		}
+		c.catalogUnion = union
+		c.catalogUnionVer = c.catalogVersion
+	}
+	return c.catalogUnion[rk][model]
 }
 
 // EnterpriseOnlyModels 该域的企业专属模型（域目录里没有、企业号目录里有），按 id 排序去重，

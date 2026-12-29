@@ -11,6 +11,7 @@ import (
 	"log"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -101,11 +102,7 @@ func (p *Pool) startFlusher() {
 		for {
 			select {
 			case <-t.C:
-				p.mu.Lock()
-				if p.dirty.Swap(false) {
-					p.saveLocked()
-				}
-				p.mu.Unlock()
+				p.flushDirty()
 			case <-stopCh:
 				return
 			}
@@ -115,11 +112,24 @@ func (p *Pool) startFlusher() {
 
 // Flush 同步把内存状态落盘（幂等：无变更不写盘）。供进程退出前调用。
 func (p *Pool) Flush() {
-	p.mu.Lock()
-	if p.dirty.Swap(false) {
-		p.saveLocked()
+	p.flushDirty()
+}
+
+// flushDirty 在锁内把状态收成 snapshot，序列化、写盘和 Redis 镜像都在锁外做：
+// 1000 账号的 MarshalIndent + 写 2.6 MB 文件要 20–30 ms，持写锁做会把选号和所有读接口一起堵住。
+func (p *Pool) flushDirty() {
+	if p.stateFp == "" {
+		p.dirty.Store(false)
+		return
 	}
-	p.mu.Unlock()
+	p.mu.RLock()
+	if !p.dirty.Swap(false) {
+		p.mu.RUnlock()
+		return
+	}
+	sf := p.stateOverviewLocked()
+	p.mu.RUnlock()
+	p.persistState(sf)
 }
 
 // Add 加入账号；已存在则保留原状态、更新凭证（upsert 单账号，不影响其他账号）。
@@ -238,6 +248,13 @@ func (p *Pool) applyAccountsLocked(accounts map[string]stateAccount) {
 		}
 		p.byUID[uid] = e
 	}
+	// 重建 priority != 0 计数（applyAccountsLocked 会整批替换或首次装载 byUID）。
+	p.nonZeroPriority = 0
+	for _, e := range p.byUID {
+		if e.priority != 0 {
+			p.nonZeroPriority++
+		}
+	}
 }
 
 // applySnapshotLocked 用 Redis 快照覆盖内存状态（已在择新判定后采用）。调用方必须已持有 p.mu。
@@ -254,11 +271,21 @@ func (p *Pool) applySnapshotLocked(s snapshot) {
 	p.groups = s.Groups
 	p.applyAccountsLocked(s.Accounts)
 }
+
+// saveLocked 收状态并落盘（调用方持锁时可直接调，但生产路径应走 flushDirty 把 I/O 放到锁外）。
 func (p *Pool) saveLocked() {
 	if p.stateFp == "" {
 		return
 	}
-	sf := p.stateOverviewLocked()
+	p.persistState(p.stateOverviewLocked())
+}
+
+// persistState 把已收好的 stateFile 序列化写盘并镜像 Redis。不持 p.mu，另用 persistMu 串行化
+// （防止 flusher 与手动 Flush 同时写同一个 .tmp）；失败计数/日志节流也在 persistMu 下。
+func (p *Pool) persistState(sf stateFile) {
+	p.persistMu.Lock()
+	defer p.persistMu.Unlock()
+	// 本地 state.json 保持缩进（人可读、运维手工排查）；序列化已在锁外，21 ms 不再阻塞选号。
 	raw, err := json.MarshalIndent(sf, "", "  ")
 	if err != nil {
 		p.notePersistFail(err)
@@ -307,7 +334,7 @@ func (p *Pool) notePersistFail(err error) {
 // stateOverviewLocked 收集当前内存状态为 stateFile（供落盘 + 快照镜像复用）。调用方必须已持 p.mu。
 func (p *Pool) stateOverviewLocked() stateFile {
 	now := time.Now()
-	sf := stateFile{Accounts: map[string]stateAccount{}, Groups: p.groups}
+	sf := stateFile{Accounts: map[string]stateAccount{}, Groups: cloneGroups(p.groups)}
 	for uid, e := range p.byUID {
 		s := stateAccount{
 			Credits:                  e.credits,
@@ -316,8 +343,8 @@ func (p *Pool) stateOverviewLocked() stateFile {
 			Paused:                   e.paused,
 			Note:                     e.note,
 			Liveness:                 e.liveness,
-			BlockedModels:            e.blockedModels,
-			Groups:                   e.groups,
+			BlockedModels:            slices.Clone(e.blockedModels),
+			Groups:                   slices.Clone(e.groups),
 			Priority:                 e.priority,
 			Reason:                   e.reason,
 			Until:                    e.until,
@@ -373,4 +400,18 @@ func (p *Pool) stateOverviewLocked() stateFile {
 		sf.Accounts[uid] = s
 	}
 	return sf
+}
+
+// cloneGroups 深拷分组切片（Group.BlockedModels 也要拷）：stateOverviewLocked 的返回值会在锁外
+// 序列化，共享切片会被并发写入改写（slices.DeleteFunc 原地改底层数组）。
+func cloneGroups(gs []Group) []Group {
+	if gs == nil {
+		return nil
+	}
+	out := make([]Group, len(gs))
+	for i, g := range gs {
+		out[i] = g
+		out[i].BlockedModels = slices.Clone(g.BlockedModels)
+	}
+	return out
 }

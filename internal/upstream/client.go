@@ -696,6 +696,12 @@ type Client struct {
 	// 不与 effortsMu 嵌套持有。
 	accountMu       sync.RWMutex
 	accountCatalogs map[string]accountCatalog
+	// catalogVersion 企业号目录集合的版本（storeAccountCatalog/PruneAccountCatalogs 递增）；
+	// catalogUnion/catalogUnionVer 是由它派生的「域 → 模型名并集」缓存，供 ServesModel 的
+	// accountCatalogsHave 做 O(1) 判断（原实现每次遍历全部企业号目录）。
+	catalogVersion  uint64
+	catalogUnion    map[string]map[string]bool
+	catalogUnionVer uint64
 
 	// globalModels 缓存 global 模型名目录探测结果（成功 ∩ 静态 overlay；
 	// 1h TTL + 5min 负缓存），见 global_models.go。按实例持有，测试新建 Client 即隔离。
