@@ -114,3 +114,24 @@ describe('runtime log translation (DEBUG prefix + log templates)', () => {
     )
   })
 })
+
+describe('english log coverage expanded', () => {
+  it('translates nested error arguments inside ASCII log skeletons', () => {
+    useEnglish()
+    expect(translateServerText('travel u1(nick): depart: 代理「p」连不上（12-29 15:00 起）')).toBe(
+      'travel u1(nick): depart: Proxy "p" unreachable since 12-29 15:00',
+    )
+    expect(translateServerText('checkin u1(nick): 优先级必须在 -99～99 之间')).toBe(
+      'checkin u1(nick): priority must be between -99 and 99',
+    )
+  })
+
+  it('translates proxy, announcement, update and CLI strings', () => {
+    useEnglish()
+    expect(translateServerText('proxy 池内重新均分：3 个号换了代理')).toBe('proxy pool rebalanced: 3 accounts switched proxies')
+    expect(translateServerText('解析公告源 JSON 失败: boom')).toBe('failed to parse announcement source JSON: boom')
+    expect(translateServerText('下载 abc 失败：HTTP 502')).toBe('failed to download abc: HTTP 502')
+    expect(translateServerText('账号: 12/15\n')).toBe('accounts: 12/15\n')
+    expect(translateServerText('代理池 "x" 不存在')).toBe('Proxy pool "x" not found')
+  })
+})
