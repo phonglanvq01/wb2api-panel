@@ -11,6 +11,8 @@ import { accountName } from '../../lib/accounts'
 import { EARN_LABEL, earnDetail, earnLabel } from '../../lib/credits'
 import { dayClock } from '../../lib/format'
 import { useHasProviderData, useAccountNames, useCreditLog, useLogStorage, useOverview } from '../../lib/queries'
+import { usePagedList } from '../../lib/hooks'
+import { Pagination } from '../../components/Pagination'
 import { retentionText, storageProblem, storageSummary } from '../../lib/storage'
 import { initialRange } from '../../lib/timerange'
 import type { CreditEarning, CreditLogResp, CreditSum } from '../../lib/types'
@@ -112,18 +114,21 @@ function Totals({ d }: { d: CreditLogResp }) {
   )
 }
 
-function AccountCell({ uid, nickname, realm }: { uid: string; nickname?: string; realm?: string }) {
-  const names = useAccountNames()
+/** AccountCell 不自己调 useAccountNames()：每行一次 useQuery 订阅 + select:namesOf 在 1000 账号时
+ *  是 1000 次 × ~50 µs 的整表重建（一行一订阅），父组件算一次传下来。 */
+function AccountCell({ uid, realm, name }: { uid: string; realm?: string; name: string }) {
   const shortUid = uid.length > 16 ? uid.slice(0, 16) + '…' : uid
   return (
     <div className="flex flex-col">
-      <span className="font-medium">{names.name(uid, nickname)}</span>
+      <span className="font-medium">{name}</span>
       <span className="font-mono text-xs text-muted">{[realm, shortUid].filter(Boolean).join(' · ')}</span>
     </div>
   )
 }
 
 function ByAccount({ rows }: { rows: CreditSum[] }) {
+  const names = useAccountNames()
+  const paged = usePagedList(rows, 'wb2api.creditLogAccountPageSize', String(rows.length))
   return (
     <Panel title="按账号" desc={`${rows.length} 个账号，按领到的积分从多到少`}>
       <Table variant="secondary">
@@ -135,9 +140,9 @@ function ByAccount({ rows }: { rows: CreditSum[] }) {
               <Table.Column className="text-right">笔数</Table.Column>
             </Table.Header>
             <Table.Body>
-              {rows.map((r) => (
+              {paged.items.map((r) => (
                 <Table.Row key={r.key} id={r.key}>
-                  <Table.Cell><AccountCell uid={r.key} nickname={r.nickname} realm={r.realm} /></Table.Cell>
+                  <Table.Cell><AccountCell uid={r.key} realm={r.realm} name={names.name(r.key, r.nickname)} /></Table.Cell>
                   <Table.Cell className="text-right font-mono tabular-nums text-success">{plus(r.credit)}</Table.Cell>
                   <Table.Cell className="text-right font-mono tabular-nums">{r.count}</Table.Cell>
                 </Table.Row>
@@ -146,6 +151,7 @@ function ByAccount({ rows }: { rows: CreditSum[] }) {
           </Table.Content>
         </Table.ScrollContainer>
       </Table>
+      <Pagination {...paged.controls} borderless label="个账号" />
     </Panel>
   )
 }
@@ -156,6 +162,7 @@ const rowKey = (e: CreditEarning, i: number) => e.t + e.uid + e.source + i
 function Entries({ d }: { d: CreditLogResp }) {
   const names = useAccountNames()
   const isDesktop = useMediaQuery('(min-width: 1024px)')
+  const paged = usePagedList(d.entries, 'wb2api.creditLogEntriesPageSize', String(d.entries.length))
   return (
     <Panel title="流水" desc={d.more ? `新的在前，只列最新 ${d.entries.length} 笔；合计按区间内全部 ${d.count} 笔算` : `新的在前，共 ${d.count} 笔`}>
       {isDesktop ? (
@@ -170,10 +177,10 @@ function Entries({ d }: { d: CreditLogResp }) {
                 <Table.Column className="text-right">积分</Table.Column>
               </Table.Header>
               <Table.Body>
-                {d.entries.map((e, i) => (
+                {paged.items.map((e, i) => (
                   <Table.Row key={rowKey(e, i)} id={rowKey(e, i)}>
                     <Table.Cell className="whitespace-nowrap font-mono tabular-nums">{clock(e)}</Table.Cell>
-                    <Table.Cell><AccountCell uid={e.uid} nickname={e.nickname} realm={e.realm} /></Table.Cell>
+                    <Table.Cell><AccountCell uid={e.uid} realm={e.realm} name={names.name(e.uid, e.nickname)} /></Table.Cell>
                     <Table.Cell><Chip size="sm" variant="soft">{earnLabel(e.source)}</Chip></Table.Cell>
                     <Table.Cell className="break-all">{earnDetail(e) || <span className="text-muted">—</span>}</Table.Cell>
                     <Table.Cell className="text-right font-mono tabular-nums text-success">{plus(e.credit)}</Table.Cell>
@@ -185,7 +192,7 @@ function Entries({ d }: { d: CreditLogResp }) {
         </Table>
       ) : (
         <ul className="flex max-h-[70dvh] flex-col divide-y divide-separator overflow-y-auto">
-          {d.entries.map((e, i) => (
+          {paged.items.map((e, i) => (
             <li key={rowKey(e, i)} className="flex flex-col gap-1 py-2.5 text-sm">
               <div className="flex items-center justify-between gap-2">
                 <span className="font-mono text-xs text-muted">{clock(e)}</span>
@@ -200,6 +207,7 @@ function Entries({ d }: { d: CreditLogResp }) {
           ))}
         </ul>
       )}
+      <Pagination {...paged.controls} borderless label="笔" />
     </Panel>
   )
 }

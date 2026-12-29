@@ -78,7 +78,9 @@ const dash = <span className="text-muted">—</span>
 
 export function RequestMetrics() {
   const names = useAccountNames()
-  const [range, setRange] = useState(() => initialRange('0')) // 默认全部历史：打开页面就是「最近 N 条」
+  // 默认近 24 小时：全部历史要从 JSONL 归档全量扫一遍（100 万行 ~1.7 s/次，且每 5 秒轮询），
+  // 近 24 小时按文件名跳过旧日期文件、只读当天/昨天的几份，快两个数量级。
+  const [range, setRange] = useState(() => initialRange('24'))
   const [limit, setLimit] = useState(100)
   const [q, setQ] = useState('')
   const [outcome, setOutcome] = useState('')

@@ -10,13 +10,14 @@ import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { post } from '../../lib/api'
 import { timeMs } from '../../lib/format'
 import { t } from '../../lib/i18n'
-import { toastError } from '../../lib/hooks'
+import { toastError, usePagedList } from '../../lib/hooks'
 import { useHasProviderData, qk, useAccountNames, useQueue } from '../../lib/queries'
 import { growthTitles } from '../../lib/tasks'
 import type { QueueItem, QueueState, RunQueueResp, ScanAccount } from '../../lib/types'
 import { BusyButton, Empty } from '../../components/Feedback'
 import { Hint } from '../../components/Hint'
 import { Panel } from '../../components/Panel'
+import { Pagination } from '../../components/Pagination'
 import { useConfirm } from '../../components/useConfirm'
 import { CompensationModal } from './CompensationModal'
 import { VouchersModal } from './VouchersModal'
@@ -122,6 +123,8 @@ export function TaskCenterPage() {
   const total = groups?.reduce((n, g) => n + g.rows.length, 0) ?? 0
   const hasPending = !showQueue && groups !== null && total > 0
   const confirmedEmpty = !showQueue && groups !== null && total === 0
+  // 账号列表分页：1000 账号 × 每号多条待办时一次渲染上万行把页面卡死，按账号分页只渲染当前页。
+  const pagedGroups = usePagedList(groups ?? [], 'wb2api.taskCenterPageSize', JSON.stringify([showQueue, total]))
 
   return (
     <>
@@ -187,7 +190,7 @@ export function TaskCenterPage() {
         ) : groups.length === 0 ? (
           <Empty title="没有待办任务">全部账号的成长任务都已完成，明日再来。</Empty>
         ) : (
-          groups.map((g) => (
+          pagedGroups.items.map((g) => (
             <section key={g.uid} className="flex flex-col">
               <h3 className="flex items-baseline gap-2 pb-1 text-sm">
                 <span className="font-semibold">{names.name(g.uid, g.nick)}</span>
@@ -214,6 +217,7 @@ export function TaskCenterPage() {
             </section>
           ))
         )}
+        {groups !== null && <Pagination {...pagedGroups.controls} label="个账号" />}
       </Panel>
       <VouchersModal open={vouchers} onClose={() => setVouchers(false)} />
       <CompensationModal open={compensation} onClose={() => setCompensation(false)} />
