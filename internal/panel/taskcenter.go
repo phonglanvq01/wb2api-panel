@@ -26,6 +26,11 @@ import (
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 )
 
+// taskScanConcurrency 扫描待办时同时在途的账号数。原来是每个账号一个 goroutine、无限并发：
+// 1000 账号会瞬时打出 3000 个上游请求（ListTasks 2 个 + ListTasksMP 1 个），触发上游 429/风控，
+// 连带把整个池打成冷却。并发限住后扫描拉长到分钟级，但不会把号打挂。
+const taskScanConcurrency = 8
+
 // ---------------------------------------------------------------------------
 // 扫描（只读）
 // ---------------------------------------------------------------------------
@@ -69,14 +74,17 @@ func claimPending(t upstream.Task) bool {
 func (p *Panel) tasksScanAll(w http.ResponseWriter, r *http.Request) {
 	states := p.cfg.Pool.List()
 	items := make([]scanAccountItem, len(states))
+	sem := make(chan struct{}, taskScanConcurrency)
 	var wg sync.WaitGroup
 	for i, st := range states {
 		if st.Disabled {
 			continue
 		}
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(i int, uid string) {
 			defer wg.Done()
+			defer func() { <-sem }()
 			a := p.cfg.Pool.AuthByUID(uid)
 			if a == nil {
 				return
@@ -214,6 +222,7 @@ func (p *Panel) startGrowthQueue(concurrency int, growth bool) (started bool, to
 	states := p.cfg.Pool.List()
 
 	var accts []queueAccount
+	sem := make(chan struct{}, taskScanConcurrency)
 	var wg sync.WaitGroup
 	var mu sync.Mutex
 	for _, st := range states {
@@ -224,9 +233,11 @@ func (p *Panel) startGrowthQueue(concurrency int, growth bool) (started bool, to
 		if a == nil {
 			continue
 		}
+		sem <- struct{}{}
 		wg.Add(1)
 		go func(a *auth.Auth) {
 			defer wg.Done()
+			defer func() { <-sem }()
 			one := queueAccount{a: a}
 			// D4 门控：global 账号无 CN 成长任务体系，不发起任何上游调用。
 			if a.IsGlobal() {

@@ -22,6 +22,7 @@ package usage
 import (
 	"encoding/json"
 	"fmt"
+	"hash/fnv"
 	"log"
 	"math"
 	"os"
@@ -119,6 +120,18 @@ type Recorder struct {
 	stopOnce sync.Once
 	stop     chan struct{}
 	done     chan struct{}
+
+	// snapCache 单条快照缓存：面板每 5–30 秒轮询用量页，数据没变（revision 相同）时复用上次聚合
+	// （1000 账号 × 若干模型 × 72h ≈ 20 万桶，SnapshotWindow 一次 ~90 ms）。名字/当前倍率变化
+	// 通过签名参与 key，变了就重算。
+	snapCache Snapshot
+	snapKey   string
+	snapRev   uint64
+	snapValid bool
+	// snapAt 缓存生成时刻：TTL 兜底（ModelRate 表变化不会 bump revision，30 s 内自愈）。
+	snapAt time.Time
+	// snapMu 串行化缓存读写（不与 r.mu 嵌套：先 r.mu 取 revision，再 snapMu 读写缓存）
+	snapMu sync.Mutex
 }
 
 // New 创建记录器。path 为空时禁用落盘（纯内存，测试用）。
@@ -751,6 +764,22 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 	if r == nil {
 		return Snapshot{Generated: time.Now().Format(time.RFC3339)}
 	}
+	r.mu.Lock()
+	rev := r.revision
+	r.mu.Unlock()
+	nicksSig := hashNicks(nicks)
+	// 缓存键：窗口参数 + 昵称签名 + 是否带倍率回填回调。命中要求 revision 未变且 TTL（30 s）内
+	// ——currentRate 背后的倍率表变化不 bump revision，靠 TTL 自愈，不会长期给旧数字。
+	key := w.Target + "\x1f" + strconv.Itoa(w.Hours) + "\x1f" + strconv.FormatInt(w.From.UnixNano(), 10) + "\x1f" +
+		strconv.FormatInt(w.To.UnixNano(), 10) + "\x1f" + w.Key + "\x1f" + strconv.FormatBool(w.KeySet) + "\x1f" +
+		strconv.FormatUint(nicksSig, 16) + "\x1f" + strconv.FormatBool(currentRate != nil)
+	r.snapMu.Lock()
+	if r.snapValid && r.snapKey == key && r.snapRev == rev && time.Since(r.snapAt) < 30*time.Second {
+		cached := cloneSnapshot(r.snapCache)
+		r.snapMu.Unlock()
+		return cached
+	}
+	r.snapMu.Unlock()
 	from, to := w.bounds()
 	explicit := !w.From.IsZero() || !w.To.IsZero()
 	windowed := !from.IsZero() || !to.IsZero()
@@ -939,7 +968,28 @@ func (r *Recorder) SnapshotWindow(w Window, nicks map[string]string, currentRate
 			snap.WindowTo = w.To.Format(time.RFC3339)
 		}
 	}
+	r.snapMu.Lock()
+	r.snapCache, r.snapKey, r.snapRev, r.snapValid, r.snapAt = snap, key, rev, true, time.Now()
+	r.snapMu.Unlock()
 	return snap
+}
+
+// hashNicks 把展示用昵称映射压成顺序无关签名（异或逐项 FNV-1a）：昵称变更（SetNickname /
+// 刷新余额后）要触发快照重算，否则缓存会把旧昵称发给面板。
+func hashNicks(nicks map[string]string) uint64 {
+	var x uint64
+	h := fnv.New64a()
+	var buf []byte
+	for uid, nick := range nicks {
+		buf = buf[:0]
+		buf = append(buf, uid...)
+		buf = append(buf, 0)
+		buf = append(buf, nick...)
+		_, _ = h.Write(buf)
+		x ^= h.Sum64()
+		h.Reset()
+	}
+	return x
 }
 
 func canonicalUsageModel(model string) string {
@@ -1010,4 +1060,17 @@ func (r *Recorder) Describe() string {
 		}
 	}
 	return fmt.Sprintf("%d buckets, file %d bytes", n, sz)
+}
+
+// cloneSnapshot 深拷快照里的切片（结构体值拷贝；字符串/float 无共享）。调用方（面板）会改
+// ByKey[i].Extra 等字段，直接返回缓存本体会有并发写竞争，也会把上一轮的修改带进缓存。
+func cloneSnapshot(s Snapshot) Snapshot {
+	s.ByRealm = slices.Clone(s.ByRealm)
+	s.ByAccount = slices.Clone(s.ByAccount)
+	s.ByModel = slices.Clone(s.ByModel)
+	s.ByKey = slices.Clone(s.ByKey)
+	s.Series = slices.Clone(s.Series)
+	s.CreditByAccount = slices.Clone(s.CreditByAccount)
+	s.CreditByModel = slices.Clone(s.CreditByModel)
+	return s
 }

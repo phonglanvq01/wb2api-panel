@@ -403,8 +403,9 @@ func (p *Panel) agentAccountsList(w http.ResponseWriter, r *http.Request) {
 			filters = append(filters, f)
 		}
 	}
-	rows := make([]agentAccount, 0, len(p.cfg.Pool.List()))
-	for _, st := range p.cfg.Pool.List() {
+	states := p.cfg.Pool.List()
+	rows := make([]agentAccount, 0, len(states))
+	for _, st := range states {
 		ref, has := refs[st.UID]
 		acc := agentAccountFrom(st, ref, has)
 		if search != "" {

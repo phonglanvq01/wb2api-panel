@@ -16,6 +16,8 @@
 package panel
 
 import (
+	"bytes"
+	"compress/gzip"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -324,7 +326,64 @@ func (p *Panel) routes() {
 // 与 401 错误响应全都带上（API 也可能在浏览器里被直接打开）。
 func (p *Panel) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	setSecurityHeaders(w)
+	// 面板 API 的 JSON 响应按需 gzip：1000 账号的 /overview 是 476–843 KB，打开面板每 5–30 秒
+	// 轮询一次，压缩后约 60 KB。静态资源走 index.go 的 serveBytes 自己压，这里只管 /panel/api/
+	// 前缀，避免双重压缩。
+	if strings.HasPrefix(r.URL.Path, "/panel/api/") && r.Method != http.MethodHead &&
+		strings.Contains(r.Header.Get("Accept-Encoding"), "gzip") {
+		gz := &gzipAPIWriter{ResponseWriter: w}
+		p.mux.ServeHTTP(gz, r)
+		gz.finish()
+		return
+	}
 	p.mux.ServeHTTP(w, r)
+}
+
+// gzipAPIWriter 缓冲 /panel/api/ 的响应，结束时按大小决定是否 gzip（>= gzipAPIMinSize 才压）。
+// 用包装 ResponseWriter 的做法而不是每个 writeJSON 调用点传 request：调用点有几十处，且
+// 现有测试（httptest 记录器，不带 Accept-Encoding）行为完全不变。
+type gzipAPIWriter struct {
+	http.ResponseWriter
+	buf    bytes.Buffer
+	status int
+}
+
+// gzipAPIMinSize 小于它的 JSON 不压（gzip 头尾 + CPU 不划算）。
+const gzipAPIMinSize = 1024
+
+func (g *gzipAPIWriter) WriteHeader(code int) {
+	if g.status == 0 {
+		g.status = code
+	}
+}
+
+func (g *gzipAPIWriter) Write(p []byte) (int, error) {
+	if g.status == 0 {
+		g.status = http.StatusOK
+	}
+	return g.buf.Write(p)
+}
+
+// finish 把缓冲的响应写到真实 ResponseWriter，够大就压。
+func (g *gzipAPIWriter) finish() {
+	raw := g.buf.Bytes()
+	h := g.Header()
+	h.Add("Vary", "Accept-Encoding")
+	if len(raw) >= gzipAPIMinSize {
+		var zbuf bytes.Buffer
+		zw, _ := gzip.NewWriterLevel(&zbuf, gzip.BestSpeed)
+		_, _ = zw.Write(raw)
+		_ = zw.Close()
+		raw = zbuf.Bytes()
+		h.Set("Content-Encoding", "gzip")
+	}
+	h.Set("Content-Length", strconv.Itoa(len(raw)))
+	status := g.status
+	if status == 0 {
+		status = http.StatusOK
+	}
+	g.ResponseWriter.WriteHeader(status)
+	_, _ = g.ResponseWriter.Write(raw)
 }
 
 // withAuth 与 server 包同口径的 Bearer 鉴权（经 httpauth 常量时间比较）；

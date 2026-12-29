@@ -18,6 +18,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/yreidev/workbuddy2api-panel/internal/auth"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
 	"github.com/yreidev/workbuddy2api-panel/internal/scheduler"
 )
@@ -185,6 +186,12 @@ func (p *Panel) accountsBatch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, http.StatusBadRequest, "不认识的批量动作："+body.Action)
 		return
 	}
+	// remove 走批量出池 + 单次落盘：逐个 Remove 会把 1000 账号的 state.json 写 N 遍
+	// （N × ~25 ms）。先把待删 uid 去重，再一次出池（落盘只一次），然后逐个处理代理/凭证文件。
+	if body.Action == "remove" {
+		p.accountsBatchRemove(w, body.UIDs)
+		return
+	}
 	ok := 0
 	failed, fileErrs := []batchFailure{}, []batchFailure{}
 	seen := make(map[string]bool, len(body.UIDs))
@@ -231,4 +238,46 @@ func (p *Panel) batchLiveness(w http.ResponseWriter, uids []string, model string
 		}
 		writeJSON(w, http.StatusOK, resp)
 	}
+}
+
+// accountsBatchRemove 批量移除：一次出池落盘（Pool.RemoveBatch），再清代理绑定/内存令牌、
+// 删 auth 文件。响应形状与逐号 remove 一致（ok=成功数，failed=不在池里的，file_errors=文件删失败）。
+func (p *Panel) accountsBatchRemove(w http.ResponseWriter, uids []string) {
+	seen := make(map[string]bool, len(uids))
+	unique := make([]string, 0, len(uids))
+	for _, uid := range uids {
+		if !seen[uid] {
+			seen[uid] = true
+			unique = append(unique, uid)
+		}
+	}
+	removed := p.cfg.Pool.RemoveBatch(unique)
+	byUID := make(map[string]*auth.Auth, len(removed))
+	for _, a := range removed {
+		byUID[a.UID] = a
+	}
+	failed, fileErrs := []batchFailure{}, []batchFailure{}
+	for _, uid := range unique {
+		a := byUID[uid]
+		if a == nil {
+			failed = append(failed, batchFailure{uid, errAccountNotFound.Error()})
+			continue
+		}
+		if p.cfg.Proxies != nil {
+			p.cfg.Proxies.Untrack(uid)
+		}
+		if p.cfg.Upstream != nil {
+			p.cfg.Upstream.ClearPushedDeviceToken(uid)
+		}
+		if a.FilePath != "" {
+			if err := os.Remove(a.FilePath); err != nil && !os.IsNotExist(err) {
+				fileErrs = append(fileErrs, batchFailure{uid, err.Error()})
+				log.Printf("panel: remove uid=%s（auth 文件删除失败: %s）", uid, err.Error())
+				continue
+			}
+		}
+		log.Printf("panel: remove uid=%s（已出池并删除凭证文件）", uid)
+	}
+	log.Printf("panel: 批量 remove：%d 个成功，%d 个失败", len(removed), len(failed))
+	writeJSON(w, http.StatusOK, map[string]any{"ok": len(removed), "failed": failed, "file_errors": fileErrs})
 }
