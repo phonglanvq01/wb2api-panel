@@ -3,7 +3,7 @@
 本篇覆盖五种部署方式、添加账号、升级与备份，以及随仓库附带的工具脚本。只想先跑起来的话，看 README 的[快速开始](../README.zh.md#快速开始)就够了。
 
 - [部署方式一览](#部署方式一览)
-- [Docker 镜像（推荐）](#docker-镜像推荐)
+- [Docker 镜像（本地构建）](#docker-镜像本地构建)
 - [Docker Compose](#docker-compose)
 - [Linux 一键安装（systemd）](#linux-一键安装systemd)
 - [单文件二进制](#单文件二进制)
@@ -17,7 +17,7 @@
 
 | 方式 | 适合 | 需要 |
 |---|---|---|
-| Docker 镜像 | 服务器、NAS，免克隆免构建 | Docker；支持 `linux/amd64`、`linux/arm64` |
+| Docker 镜像（本地构建） | 服务器、NAS，习惯 Docker 管理 | Docker + Compose，需要克隆仓库；支持 `linux/amd64`、`linux/arm64` |
 | Docker Compose | 想改源码再部署、或习惯 compose 管理 | Docker + Compose，需要克隆仓库 |
 | Linux 一键安装（systemd） | Linux 服务器常驻运行、不想装 Docker | `curl`、`tar`、`sha256sum`、`systemd`（`linux/amd64` / `linux/arm64`） |
 | 单文件二进制 | Windows / macOS / Linux，不想装 Docker | 无；面板前端已打进二进制 |
@@ -25,18 +25,22 @@
 
 常规数据使用两个可写目录：`auths/`（账号凭证）和 `data/`（池状态、用量、请求记录与运行日志的留存）。Qoder 自动设备初始化另需 glibc（Alpine 使用 `gcompat`）及 `libstdc++`，经代理初始化／刷新还需 `proxychains-ng` 的 `proxychains4`，镜像已包含；独立二进制部署还需保留运行用户的 SDK 状态，详见[Qoder 设备身份](qoder-device-identity.md)。
 
-## Docker 镜像（推荐）
+## Docker 镜像（本地构建）
 
-镜像由 CI 发布在 GHCR：`ghcr.io/phonglanvq01/wb2api-panel`。
+镜像不再由 CI 构建发布，需要在本机克隆仓库后用 `Dockerfile` 构建：
 
 ```bash
+git clone https://github.com/phonglanvq01/wb2api-panel.git
+cd wb2api-panel
+docker build -t wb2api-panel:local .
+
 mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
 
 docker run -d --name workbuddy2api --restart unless-stopped \
   --user "$(id -u):$(id -g)" \
   -p 7863:7863 -e TZ=Asia/Shanghai \
   -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/phonglanvq01/wb2api-panel:latest
+  wb2api-panel:local
 ```
 
 几点说明：
@@ -46,9 +50,7 @@ docker run -d --name workbuddy2api --restart unless-stopped \
 - **`--user "$(id -u):$(id -g)"`**：让容器以你自己的身份运行，刚建的 `auths/`、`data/` 就是你的，不会遇到写入权限问题。不加这一项时容器默认以 uid 10001 运行，见[常见问题](faq.md#docker-部署登录后报写入-auths-失败-permission-denied)。
 - 账号为空时 `/healthz` 返回 503，容器状态会显示 `unhealthy`，添加账号后自动恢复。
 
-镜像标签：`latest`（同 `main`）跟随 `main` 分支最近的正式构建；每个正式版本有 `x.y.z`、`x.y`、`x` 三个标签（如 `1.0.0`、`1.0`、`1`），想固定版本或只跟随某个主版本就用它们；正式构建另有一个 `sha-xxxxxxx` 标签。预发布镜像只使用完整候选版本号，例如 `1.14.0-rc.1`。各版本的变更见[更新日志](CHANGELOG.md)。
-
-镜像同时发布 `linux/amd64` 与 `linux/arm64` 两种架构。WorkBuddy、Trae 以及导入设备身份的 Qoder 账号均为纯静态 Go 程序运行；当前多架构 `Dockerfile` 已实测通过 `linux/amd64` 完整构建、服务启动 `/readyz` 及容器内直连／`proxychains4`（国内／国际）Qoder 自动 UMID，并已验证 `linux/arm64` Go 交叉编译阶段（`EM_AARCH64` + 双架构缓存共享）及 Alpine 3.20 `aarch64` 运行依赖包与 `gcompat` ABI 符号对称性。Qoder **自动 UMID 初始化**在 Alpine 3.20 `linux/arm64` 实际运行及原生 ARM64 物理机上**尚未实测（未确认）**，若遇不兼容可改为导入官方设备身份，详见[Qoder 设备身份](qoder-device-identity.md)。
+Docker 部署的升级方式是更新仓库源码后重新构建镜像，见[升级、备份与停机](#升级备份与停机)。构建出的镜像支持 `linux/amd64` 与 `linux/arm64` 两种架构（`docker buildx build --platform linux/amd64,linux/arm64`）。WorkBuddy、Trae 以及导入设备身份的 Qoder 账号均为纯静态 Go 程序运行；当前多架构 `Dockerfile` 已实测通过 `linux/amd64` 完整构建、服务启动 `/readyz` 及容器内直连／`proxychains4`（国内／国际）Qoder 自动 UMID，并已验证 `linux/arm64` Go 交叉编译阶段（`EM_AARCH64` + 双架构缓存共享）及 Alpine 3.20 `aarch64` 运行依赖包与 `gcompat` ABI 符号对称性。Qoder **自动 UMID 初始化**在 Alpine 3.20 `linux/arm64` 实际运行及原生 ARM64 物理机上**尚未实测（未确认）**，若遇不兼容可改为导入官方设备身份，详见[Qoder 设备身份](qoder-device-identity.md)。
 
 ## Docker Compose
 
@@ -114,7 +116,7 @@ bash scripts/install-linux.sh --dry-run
 
 二进制自带面板前端，拷到任意机器即可运行，只要当前目录下的 `auths/`、`data/` 可写。
 
-从 [Releases 的「最新构建」](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)下载对应平台的包。它随 `main` 分支的正式构建自动更新，与 Docker 的 `latest` 镜像同步；文件名不带版本号，下面的链接一直有效：
+从 [Releases 的「最新构建」](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)下载对应平台的包。它随 `main` 分支的正式构建自动更新；文件名不带版本号，下面的链接一直有效：
 
 | 平台 | 文件 |
 |---|---|
@@ -203,7 +205,8 @@ CGO_ENABLED=0 go build -trimpath -ldflags="-s -w" -o credit     ./cmd/credit
 **升级**
 
 ```bash
-docker pull ghcr.io/phonglanvq01/wb2api-panel:latest
+git pull
+docker build -t wb2api-panel:local .
 docker rm -f workbuddy2api
 # 再执行一次上面的 docker run
 ```

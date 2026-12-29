@@ -1,10 +1,10 @@
 name: go-binaries
 
-# 可运行二进制与镜像的构建/发布：
+# 可运行二进制的构建/发布：
 #   - 先构建面板前端（web/ → internal/panel/dist，含类型检查 / ESLint / 单元测试），产物供后续任务 go:embed；
 #   - 所有 PR 先检查提交信息和仓库自动化脚本，纯说明和反馈模板走轻量检查。
 #   - commits 按 docs/commits.md 检查这次推送的提交信息；test 跑 gofmt / go vet / golangci-lint / go test。
-#     二进制、Release 和镜像（docker-ghcr.yml）都排在这两项之后，检查没过不发布
+#     二进制和 Release 都排在这两项之后，检查没过不发布
 #   - PR        → 测试 + 五平台编译验证（产物仅存 artifact，不发布）
 #   - push main → 正式版本更新固定的「最新构建」Release，预发布只出带版本号的包；
 #                 这次推送升了版本号（appVersion 对应的 vX.Y.Z 标签还不存在）时，再打标签、建正式 Release
@@ -152,26 +152,6 @@ jobs:
       - name: 验证 Windows 密钥备份排他发布与回退恢复
         run: go test -count=1 -run '^(TestBackupPublicationNeverReplacesWinner|TestDowngradedV1CanMigrateAgain|TestLegacyRecoveryDoesNotRestoreRevokedKeys)$' ./internal/apikeys
 
-  # 只有 main 推送在发布队列中取得 GHCR 写权限。PR 和手动运行验证相同 Dockerfile。
-  image-check:
-    if: github.event_name != 'push'
-    needs: [build, test]
-    permissions:
-      contents: read
-    uses: ./.github/workflows/docker-ghcr.yml
-    with:
-      version: ${{ needs.test.outputs.version }}
-
-  image:
-    if: github.event_name == 'push' && github.ref == 'refs/heads/main'
-    needs: [build, test]
-    permissions:
-      contents: read
-      packages: write
-    uses: ./.github/workflows/docker-ghcr.yml
-    with:
-      version: ${{ needs.test.outputs.version }}
-
   build:
     needs: [web, test, windows-persistence]
     runs-on: ubuntu-latest
@@ -243,7 +223,7 @@ jobs:
           path: ${{ env.name }}
           retention-days: 7
 
-  # 仅 push main：把五平台包覆盖到固定的「最新构建」Release，与 Docker 的 latest 镜像同步。
+  # 仅 push main：把五平台包覆盖到固定的「最新构建」Release。
   # 文件名去掉版本号（wb2api-panel-linux-amd64.tar.gz），releases/download/latest/<文件名> 链接长期不变。
   # 「Latest」标记留给正式版本的 Release，这里不抢。
   rolling:
@@ -284,7 +264,7 @@ jobs:
           BUILT=$(TZ=Asia/Shanghai date '+%Y-%m-%d %H:%M')
           TITLE="最新构建 v${V}（${SHORT}）"
           NOTES=$(printf '%s\n' \
-            "随 main 分支正式版本自动更新的构建，与 Docker 镜像 \`latest\` 同步，下一次正式版本构建会覆盖这里的文件。正式版本见带版本号的 Release。" \
+            "随 main 分支正式版本自动更新的构建，下一次正式版本构建会覆盖这里的文件。正式版本见带版本号的 Release。" \
             "" \
             "- 版本：\`${V}\`" \
             "- 提交：https://github.com/${GITHUB_REPOSITORY}/commit/${GITHUB_SHA}" \
@@ -304,7 +284,7 @@ jobs:
   # （版本号没变）就跳过。不受 rolling 的「过时跳过」影响：每个版本都要有自己的 Release。
   # 同一提交的重跑可补齐产物；较早的重新运行不会把 Latest 指到旧版本。
   release:
-    needs: [build, test, image]
+    needs: [build, test]
     if: github.event_name == 'push' && github.ref == 'refs/heads/main'
     runs-on: ubuntu-latest
     permissions:
@@ -337,14 +317,6 @@ jobs:
             echo "::error::docs/CHANGELOG.md 里没有 $V 这一版的条目"
             exit 1
           fi
-          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}"
-          if [[ "${{ steps.policy.outputs.prerelease }}" == true ]]; then
-            DOCKER="\`${IMAGE}:${V}\`"
-          elif [[ "${{ steps.policy.outputs.rolling }}" == true ]]; then
-            DOCKER="\`${IMAGE}:${V}\`（同一镜像还有 \`${V%.*}\`、\`${V%%.*}\` 标签）"
-          else
-            DOCKER="\`${IMAGE}:${V}\`"
-          fi
           match=(--match 'v[0-9]*')
           if [[ "${{ steps.policy.outputs.prerelease }}" == false ]]; then match+=(--exclude '*-*'); fi
           PREV=$(git describe --tags --first-parent --abbrev=0 "${match[@]}" "$GITHUB_SHA^" 2>/dev/null || true)
@@ -352,7 +324,6 @@ jobs:
             echo
             echo "---"
             echo
-            echo "- Docker 镜像：${DOCKER}"
             echo "- 升级方法：见[部署与运维](https://github.com/${GITHUB_REPOSITORY}/blob/v${V}/docs/deployment.md#升级备份与停机)"
             echo "- 校验：\`sha256sum -c --ignore-missing checksums.txt\`"
             if [[ -n "$PREV" ]]; then

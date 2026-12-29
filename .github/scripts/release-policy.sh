@@ -3,7 +3,7 @@
 # SPDX-License-Identifier: AGPL-3.0-only
 # 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
-# 镜像、版本 Release 和滚动下载每次执行前都从远端重新判断，包括只重跑失败任务时。
+# 版本 Release 和滚动下载每次执行前都从远端重新判断，包括只重跑失败任务时。
 set -euo pipefail
 version=$1
 versioned=false

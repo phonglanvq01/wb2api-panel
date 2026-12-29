@@ -3,7 +3,7 @@
 // 复制或改写本文件须保留以上声明，并按 NOTICE 的署名条款注明出处：https://github.com/yreidev/workbuddy2api-panel
 
 import { describe, expect, it } from 'vitest'
-import { dockerImageTag, inlineParts, isPrerelease, pickNotice, restartOutcome, shouldRecordSeen, updateBusy, updateProgress } from './update'
+import { inlineParts, isPrerelease, pickNotice, restartOutcome, shouldRecordSeen, updateBusy, updateProgress } from './update'
 import type { Release, SelfUpdateStatus, VersionResp } from './types'
 
 const rel = (version: string): Release => ({ version, groups: [{ title: '新增', items: ['x'] }] })
@@ -130,13 +130,10 @@ describe('updateProgress', () => {
   })
 })
 
-describe('预发布版本与镜像标签', () => {
-  it('按是否带预发布后缀判断预发布与 GHCR 镜像标签', () => {
+describe('预发布版本判断', () => {
+  it('按是否带预发布后缀判断预发布版本', () => {
     expect(isPrerelease('1.14.0-rc.2')).toBe(true)
     expect(isPrerelease('1.14.0')).toBe(false)
     expect(isPrerelease(undefined)).toBe(false)
-    expect(dockerImageTag('1.14.0-rc.2')).toBe('1.14.0-rc.2')
-    expect(dockerImageTag('1.14.0')).toBe('latest')
-    expect(dockerImageTag(undefined)).toBe('latest')
   })
 })

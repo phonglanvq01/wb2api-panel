@@ -19,7 +19,6 @@ OpenAI / Claude Code / Codex protocol adaptation · model routing · primary/bac
 [![Build](https://img.shields.io/github/actions/workflow/status/phonglanvq01/wb2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/wb2api-panel/actions/workflows/main-release.yml)
 [![Release](https://img.shields.io/github/v/release/phonglanvq01/wb2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/wb2api-panel/releases/latest)
 [![Coverage](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#build-from-source)
-[![Docker image](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/wb2api-panel/pkgs/container/wb2api-panel)
 [![Latest build](https://img.shields.io/badge/download-latest%20build-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![OpenAI compatible](https://img.shields.io/badge/API-OpenAI%20compatible-412991?style=flat-square)](docs/api.md)
@@ -90,7 +89,7 @@ There are several repositories named workbuddy2api-panel on GitHub. This reposit
   - Separate client keys for other users, with expiry, usage and model limits, restricted to chosen account groups, and usage tracked per key.
   - Edit configuration online with most changes taking effect immediately; light/dark themes and a mobile layout.
 - 📦 **Painless deployment**
-  - One `docker run`, or download a single executable and run it.
+  - Download a single executable and run it, use the one-line Linux install script, or build the Docker image locally with `docker compose up -d --build`.
   - The first start generates a configuration and a random key; add accounts by logging in through the browser panel.
   - The panel announces new versions, updates with one click, and rolls back a build that will not run.
 
@@ -109,25 +108,30 @@ There are several repositories named workbuddy2api-panel on GitHub. This reposit
 
 ## Quick start
 
-**1. Start it** (Docker, Linux x64 / ARM64)
+**1. Start it** (single binary, Linux x64 shown — packages for Windows / Linux / macOS are on the [latest build](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest))
 
 ```bash
-mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
-
-docker run -d --name workbuddy2api --restart unless-stopped \
-  --user "$(id -u):$(id -g)" -p 7863:7863 -e TZ=Asia/Shanghai \
-  -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/phonglanvq01/wb2api-panel:latest
+curl -fLO https://github.com/phonglanvq01/wb2api-panel/releases/download/latest/wb2api-panel-linux-amd64.tar.gz
+tar xzf wb2api-panel-linux-amd64.tar.gz
+./wb2api
 ```
 
-The first start creates `data/config.json` with a random `api_key`. Inspect it with `grep api_key data/config.json`: the file stores only a SHA-256 hash, while the plaintext value is printed once in the first-start log. If you lose it, set a new one in the panel.
+On Linux servers you can also use the one-line install script (user-level systemd, no sudo):
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/scripts/install-linux.sh | bash
+```
+
+To run in Docker, clone the repository and build the image locally with `docker compose up -d --build`; see [Deployment and operations](docs/deployment.md).
+
+The first start creates `config.json` in the current directory (the install script and Docker use `data/config.json`) with a random `api_key`. Inspect it with `grep api_key config.json`: the file stores only a SHA-256 hash, while the plaintext value is printed once in the first-start log. If you lose it, set a new one in the panel.
 
 **2. Add accounts:** open `http://localhost:7863/panel/` (opening `http://localhost:7863/` redirects to `/panel/`), enter the key, click "Add account" in the top right and log in with your WorkBuddy account (mainland or international). The account joins the pool immediately, no restart needed.
 
 **3. Connect a client:** set the base URL to `http://localhost:7863/v1` and the API key to the key above. See the next section.
 
 > [!TIP]
-> No Docker? On Linux servers use the [one-line install script (systemd)](docs/deployment.md), or download the package for your platform (Windows / Linux / macOS) from the [latest build](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest) and run `wb2api` after extracting. Docker Compose, building from source, upgrades and backups are covered in [Deployment and operations](docs/deployment.md).
+> Windows / macOS packages, Docker Compose (local build), building from source, upgrades and backups are covered in [Deployment and operations](docs/deployment.md).
 
 ## Client setup
 
@@ -238,7 +242,7 @@ flowchart LR
 
 | Document | Contents |
 |---|---|
-| [Deployment and operations](docs/deployment.md) | Docker (x64 / ARM64), Compose, one-line Linux install (systemd), binary, building from source; adding accounts, upgrades, backups, graceful shutdown, helper scripts |
+| [Deployment and operations](docs/deployment.md) | Docker (local build, x64 / ARM64), Compose, one-line Linux install (systemd), binary, building from source; adding accounts, upgrades, backups, graceful shutdown, helper scripts |
 | [Configuration](docs/configuration.md) | Every option and default, upstream timeouts, environment variables, hot-reload rules |
 | [Gateway and account selection](docs/gateway.md) | Selection strategy, cross-realm load balancing, session stickiness, error handling, prompts and content moderation, tool-call restoration |
 | [Per-account proxies and proxy pools](docs/proxy.md) | Proxy pool groups, bulk import, assignment and caps, unreachable and expired proxies, egress IPs, proxies bound to specific accounts, risk-control waves per egress |

@@ -19,7 +19,6 @@ OpenAI / Claude Code / Codex 协议适配 · 模型路由 · 主备入口网络�
 [![构建](https://img.shields.io/github/actions/workflow/status/phonglanvq01/wb2api-panel/main-release.yml?branch=main&style=flat-square&label=build)](https://github.com/phonglanvq01/wb2api-panel/actions/workflows/main-release.yml)
 [![版本](https://img.shields.io/github/v/release/phonglanvq01/wb2api-panel?style=flat-square&label=release)](https://github.com/phonglanvq01/wb2api-panel/releases/latest)
 [![测试覆盖率](https://img.shields.io/badge/coverage-98.8%25-brightgreen?style=flat-square)](docs/deployment.md#从源码构建)
-[![Docker 镜像](https://img.shields.io/badge/ghcr.io-latest-2496ED?style=flat-square&logo=docker&logoColor=white)](https://github.com/phonglanvq01/wb2api-panel/pkgs/container/wb2api-panel)
 [![下载最新构建](https://img.shields.io/badge/%E4%B8%8B%E8%BD%BD-%E6%9C%80%E6%96%B0%E6%9E%84%E5%BB%BA-0DBD8B?style=flat-square&logo=github)](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)
 [![Go](https://img.shields.io/badge/Go-1.26+-00ADD8?style=flat-square&logo=go&logoColor=white)](go.mod)
 [![OpenAI 兼容](https://img.shields.io/badge/API-OpenAI%20%E5%85%BC%E5%AE%B9-412991?style=flat-square)](docs/api.md)
@@ -90,7 +89,7 @@ GitHub 上叫 workbuddy2api-panel 的仓库有好几个。本仓库基于上游 
   - 给别人用另建客户端密钥，能限到期、用量和模型，还能只给它用某几个分组的号，用量按密钥统计。
   - 在线改配置，大多立即生效；支持明暗主题和手机端。
 - 📦 **部署省心**
-  - 一条 `docker run`，或下载一个可执行文件直接运行。
+  - 下载一个可执行文件直接运行，或用 Linux 一键安装脚本，或克隆仓库后 `docker compose up -d --build` 本地构建镜像。
   - 首次启动自动生成配置和随机密钥，在面板里用浏览器登录添加账号。
   - 有新版本时面板提醒，一键更新，新版跑不稳自动退回。
 
@@ -109,25 +108,30 @@ GitHub 上叫 workbuddy2api-panel 的仓库有好几个。本仓库基于上游 
 
 ## 快速开始
 
-**1. 启动**（Docker，Linux x64 / ARM64）
+**1. 启动**（单文件二进制，以 Linux x64 为例；Windows / Linux / macOS 的包都在[最新构建](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)）
 
 ```bash
-mkdir -p workbuddy2api/auths workbuddy2api/data && cd workbuddy2api
-
-docker run -d --name workbuddy2api --restart unless-stopped \
-  --user "$(id -u):$(id -g)" -p 7863:7863 -e TZ=Asia/Shanghai \
-  -v "$PWD/auths:/app/auths" -v "$PWD/data:/app/data" \
-  ghcr.io/phonglanvq01/wb2api-panel:latest
+curl -fLO https://github.com/phonglanvq01/wb2api-panel/releases/download/latest/wb2api-panel-linux-amd64.tar.gz
+tar xzf wb2api-panel-linux-amd64.tar.gz
+./wb2api
 ```
 
-首次启动会生成 `data/config.json`，`api_key` 是随机值，用 `grep api_key data/config.json` 查看（配置文件里保存的是 SHA-256 哈希，明文只在首次启动日志里打印一次；忘了可在面板里重设）。
+Linux 服务器也可以使用一键安装脚本（用户级 systemd，无需 sudo）：
+
+```bash
+curl -fsSL https://raw.githubusercontent.com/phonglanvq01/wb2api-panel/main/scripts/install-linux.sh | bash
+```
+
+要在 Docker 里运行：克隆仓库后 `docker compose up -d --build` 本地构建镜像，见[部署与运维](docs/deployment.md)。
+
+首次启动会在当前目录生成 `config.json`（安装脚本和 Docker 部署在 `data/config.json`），`api_key` 是随机值，用 `grep api_key config.json` 查看（配置文件里保存的是 SHA-256 哈希，明文只在首次启动日志里打印一次；忘了可在面板里重设）。
 
 **2. 添加账号**：浏览器打开 `http://localhost:7863/panel/`（访问 `http://localhost:7863/` 会自动跳转到 `/panel/`），输入密钥，点右上角「添加账号」，登录你的 WorkBuddy 账号（国内版、国际版都行）。账号立即进池，不用重启。
 
 **3. 接入客户端**：Base URL 填 `http://localhost:7863/v1`，API Key 填上面的密钥，见下一节。
 
 > [!TIP]
-> 不用 Docker？Linux 服务器可用[一键安装脚本（systemd）](docs/deployment.md#linux-一键安装systemd)，或到[最新构建](https://github.com/phonglanvq01/wb2api-panel/releases/tag/latest)下载对应平台的包（Windows / Linux / macOS），解压后直接运行 `wb2api`。Docker Compose、源码构建、升级与备份见[部署与运维](docs/deployment.md)。
+> Windows / macOS 的包、Docker Compose（本地构建）、源码构建、升级与备份见[部署与运维](docs/deployment.md)。
 
 ## 接入客户端
 
@@ -238,7 +242,7 @@ flowchart LR
 
 | 文档 | 内容 |
 |---|---|
-| [部署与运维](docs/deployment.md) | Docker（x64 / ARM64）、Compose、Linux 一键安装（systemd）、二进制、源码构建；添加账号、升级、备份、优雅停机、工具脚本 |
+| [部署与运维](docs/deployment.md) | Docker（本地构建，x64 / ARM64）、Compose、Linux 一键安装（systemd）、二进制、源码构建；添加账号、升级、备份、优雅停机、工具脚本 |
 | [配置](docs/configuration.md) | 全部配置项与默认值、上游超时、环境变量、热生效规则 |
 | [网关与选号](docs/gateway.md) | 选号策略、跨域负载均衡、会话粘性、错误处置、提示词与内容审核、工具调用还原 |
 | [按号代理与代理池](docs/proxy.md) | 代理池分组、批量导入、分配与上限、代理不通与到期、出口 IP、只许走号的代理、风控波按出口分开算 |

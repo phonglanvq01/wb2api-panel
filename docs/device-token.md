@@ -177,7 +177,7 @@ mv -f "/host/device-tokens/${UID_NAME}.txt.tmp" "/host/device-tokens/${UID_NAME}
 ```yaml
 services:
   wb2api:
-    image: ghcr.io/yreidev/workbuddy2api-panel:latest
+    build: .
     environment:
       WB2A_DEVICE_TOKEN_FILE: /app/device-tokens/device_token.txt
     volumes:

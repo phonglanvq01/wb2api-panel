@@ -17,7 +17,7 @@ import { toastError, useNow } from '../lib/hooks'
 import { t } from '../lib/i18n'
 import { qk, useVersion } from '../lib/queries'
 import {
-  DISMISSED_UPDATE_KEY, SEEN_VERSION_KEY, dockerImageTag, inlineParts, isPrerelease, pickNotice, readStored, restartOutcome, shouldRecordSeen, updateBusy, updateProgress, writeStored,
+  DISMISSED_UPDATE_KEY, SEEN_VERSION_KEY, inlineParts, isPrerelease, pickNotice, readStored, restartOutcome, shouldRecordSeen, updateBusy, updateProgress, writeStored,
   type NoticeMode, type PendingRestart, type UpdateStep,
 } from '../lib/update'
 import { LICENSE_URL, NOTICE_URL, REPO_URL, UPSTREAMS } from '../lib/notice'
@@ -213,7 +213,7 @@ export function UpdateNotice({
           </Alert>
         )}
         <ReleaseList releases={updates} />
-        <UpgradeSteps su={su} latest={data?.latest} />
+        <UpgradeSteps su={su} />
       </NoticeModal>
       <AboutModal
         open={mode === 'about'}
@@ -585,22 +585,14 @@ function ReleaseList({ releases }: { releases: Release[] }) {
   )
 }
 
-function UpgradeSteps({ su, latest }: { su?: SelfUpdateStatus; latest?: string }) {
-  const pre = isPrerelease(latest)
-  const imageTag = dockerImageTag(latest)
+function UpgradeSteps({ su }: { su?: SelfUpdateStatus }) {
   return (
     <Surface<'section'> variant="secondary" render={(props) => <section {...props} />} className="mt-5 flex flex-col gap-2 rounded-xl p-3 text-sm text-foreground">
       <p className="font-medium">{su?.supported ? '手动升级' : '升级方法'}</p>
       {su && !su.supported && <p className="text-muted">一键更新不可用：{su.reason}</p>}
       <p>
-        <span className="text-muted">docker run：</span>
-        先 <Code>docker pull ghcr.io/phonglanvq01/wb2api-panel:{imageTag}</Code>，
-        {pre ? <>删掉旧容器后将镜像标签改为 <Code>:{imageTag}</Code> 重新 <Code>docker run</Code></>
-          : <>删掉旧容器后按原来的参数重新 <Code>docker run</Code></>}
-      </p>
-      <p>
-        <span className="text-muted">Docker Compose：</span>
-        在仓库目录执行 <Code>git pull && docker compose up -d --build</Code>
+        <span className="text-muted">Docker: </span>
+        在仓库目录执行 <Code>git pull && docker compose up -d --build</Code>（或重新 <Code>docker build</Code> 后重建容器）
       </p>
       <p>
         <span className="text-muted">二进制：</span>
