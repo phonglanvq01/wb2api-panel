@@ -243,6 +243,9 @@ type Config struct {
 		// 对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、
 		// 面板的额度 / 测活 / 签到 / 模型目录请求直接返回已关闭（登录授权不受此开关限制，仍可手动添加账号）。热生效。
 		Enabled bool `json:"enabled"`
+		// LivenessEnabled 千问办公定时测活开关。缺省 true；显式 "liveness_enabled": false 时定时测活（含冷却探测）
+		// 跳过千问办公账号，不影响其它平台，也不影响面板手动单号 / 批量测活。热生效。
+		LivenessEnabled bool `json:"liveness_enabled"`
 	} `json:"qwenwork"`
 
 	Upstream struct {
@@ -472,6 +475,7 @@ func Default() *Config {
 	c.Global.Enabled = true
 	// QwenWork.Enabled 缺省 true；显式 false 才关闭千问办公（键缺席保留 true）。
 	c.QwenWork.Enabled = true
+	c.QwenWork.LivenessEnabled = true
 	c.Features.SanitizeBlacklistFingerprints = true
 	c.Models.VisibleMode = livecfg.ModelsVisibleAll
 	c.Prompt.Mode = "passthrough" // 缺省 passthrough：透传客户端原始 system（对齐上游；custom 由用户显式选择）

@@ -17,6 +17,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 	"github.com/yreidev/workbuddy2api-panel/internal/providers"
 	"github.com/yreidev/workbuddy2api-panel/internal/reqlog"
 	"github.com/yreidev/workbuddy2api-panel/internal/usage"
@@ -195,5 +196,33 @@ func TestProviderLivenessUsesChatLogsUsageAndPersistsResult(t *testing.T) {
 	}
 	if chats.Load() != 3 {
 		t.Fatal("错误参数发出了真实请求")
+	}
+}
+
+// 千问办公定时测活开关（qwenwork.liveness_enabled=false）：定时测活跳过千问办公账号且不出站；手动测活不受限。
+func TestProviderLivenessQwenWorkSwitch(t *testing.T) {
+	var calls atomic.Int32
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls.Add(1)
+		http.NotFound(w, r)
+	}))
+	defer backend.Close()
+	base, _ := url.Parse(backend.URL)
+	m, err := providers.Open(filepath.Join(t.TempDir(), "providers.json"), &http.Client{Transport: providerTransport{base: base}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	id, err := m.Import(context.Background(), providers.AccountInput{Target: "qwenwork:global", Credential: providers.Credential{UID: "u1", AccessToken: "tok", MachineID: "m1", ExpiresAt: time.Now().Add(time.Hour).Unix()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	h, _, _ := keyRig(t, "sk-admin")
+	h.cfg.Providers = m
+	h.cfg.Live = livecfg.New(livecfg.Snapshot{APIKey: "sk-admin", QwenWorkEnabled: true, QwenWorkLiveness: false})
+	if _, err := h.testProviderAccount(context.Background(), id, "qwenwork:global:model", true); err == nil || !strings.Contains(err.Error(), "qwenwork.liveness_enabled=false") {
+		t.Fatalf("定时测活应被千问办公开关跳过: %v", err)
+	}
+	if calls.Load() != 0 {
+		t.Fatalf("关闭千问办公定时测活后不应有上游请求: %d", calls.Load())
 	}
 }

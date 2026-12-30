@@ -36,6 +36,7 @@ type Snapshot struct {
 	Announcements        bool          // 面板定时拉取官方公告（主源 GitHub Raw，备用 jsDelivr）
 	CheckinOnAdd         bool          // 添加 / 导入账号后立即尝试签到（schedule.checkin_on_add，默认 false 交由定时签到错峰）
 	QwenWorkEnabled      bool          // 千问办公总开关（qwenwork.enabled，默认 true）；false = 不再向 qwenwork:* 上游发任何请求
+	QwenWorkLiveness     bool          // 千问办公定时测活开关（qwenwork.liveness_enabled，默认 true）；false = 定时测活跳过千问办公账号
 	ModelRoutes          []ModelRoute  // 模型路由规则：按顺序匹配，支持单目标与多目标有序候选池（override_catalog 可覆盖目录已有同名模型）
 	// HiddenModels 不对外的模型，键是带域前缀的全名（cn:x / global:x），见 NormalizeHiddenModels；
 	// nil = 不隐藏。只读共享，不得修改。

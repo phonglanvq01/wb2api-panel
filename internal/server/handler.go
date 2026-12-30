@@ -114,6 +114,8 @@ func (h *Handler) loadLive() livecfg.Snapshot {
 		APIKeyHash:       h.cfg.APIKeyHash,
 		SoftCooldown:     h.cfg.SoftCooldown,
 		RecordClientInfo: h.cfg.RecordClientInfo,
+		QwenWorkEnabled:  true,
+		QwenWorkLiveness: true,
 	}
 }
 

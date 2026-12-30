@@ -2322,6 +2322,8 @@ export const EN: Record<string, string> = {
   "失败 {0}": "fail {0}",
   "{0} 个客户端": "{0} clients",
   "最近请求": "Recent requests",
+  "千问办公定时测活": "QwenWork scheduled liveness",
+  "关闭后定时测活（冷却探测）跳过千问办公账号，其它平台不受影响；面板手动单号 / 批量测活仍可用；保存即生效": "When off, scheduled liveness (cooling probes) skip QwenWork accounts without affecting other platforms; manual single / bulk liveness in the panel still works; applied on save",
   "启用千问办公": "Enable QwenWork",
   "关闭后网关不再向 qwenwork:* 上游发任何请求：对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、面板的额度 / 测活 / 签到 / 模型目录请求直接返回已关闭；登录授权不受限制，仍可手动添加账号；保存即生效": "When off, the gateway stops sending any request to qwenwork:* upstreams: chat dispatch is rejected (QwenWork models disappear from /v1/models), background tasks (check-in / liveness) skip QwenWork accounts, and panel quota / liveness / check-in / model catalog calls return disabled; login is not gated so accounts can still be added manually; applied on save",
 }
