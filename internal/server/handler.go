@@ -91,6 +91,10 @@ type Config struct {
 	// RequestLog 请求指标与脱敏 JSONL 归档（可选；nil = 不记录）。
 	RequestLog *reqlog.Recorder
 
+	// OnSessionDead 账号因刷新被拒或 12153 被禁用时的异步只读回调（如探测 GET /v2/plugin/auth/sessions/status）；
+	// nil 时不触发，绝不阻塞热路径换号。
+	OnSessionDead func(*auth.Auth)
+
 	// RecordClientInfo 是否在请求日志里记录调用来源（客户端 IP / User-Agent）。
 	// 来自 logging.request_client_info（缺省 true）；关闭时 reqlog 事件的来源字段
 	// 保持为空，归档与面板都不出现来源信息。
@@ -156,6 +160,10 @@ type Handler struct {
 	// wafIP WAF IP 级拦截状态机（fail-fast，wafip.go）：短窗多号 WAF 403 →
 	// 激活期轮转遇 WAF 403 直接终止（不放大请求量）。进程内状态、重启清零。
 	wafIP wafIPGate
+	// sessionDead 短窗连续多号 12153 止损熔断门（session_dead_gate.go）：按「域 + 出口」
+	// 独立计数，60s 内同出口连掉 2 个不同号即暂停该出口派发 2 分钟，防止坏令牌或实时风控
+	// 随换号轮转与客户端重试把整池健康号逐个送死。进程内状态、重启清零。
+	sessionDead sessionDeadGate
 	// turns 客户端没给会话 id 时的对话轮 ID 分配（session/turns.go）。进程内状态、重启清零。
 	turns *session.TurnIDs
 	// harness 同轮多步模型调用的 harnessMetadata 步骤状态（session/harness.go）。进程内状态、重启清零。
@@ -363,7 +371,7 @@ const (
 // models 返回模型列表：纯动态（缓存 10min），失败/无号返回空列表（无静态兜底——
 // 拉不出目录即意味着上游不可用，假名单只会让客户端选到 11102 的模型）。
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
-	data := h.modelList()
+	data, metaHints := h.modelListWithHints()
 	data = append(data, h.cfg.Providers.Catalog(r.Context(), func(target string, groups []string) bool { return h.targetAllowed(r.Context(), target, groups, true) })...)
 	// 目录可能需要等待上游；返回前重新读取密钥，按当前权限过滤。
 	key := principalFrom(r.Context()).key
@@ -412,13 +420,192 @@ func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	}
 	// 从可选地区重新生成裸名及元数据；新平台为默认上游时不列 WorkBuddy 裸名。
 	if h.cfg.GlobalEnabled && crossRealmOn(live.CrossRealm) {
-		allowed = append(bareModelEntries(bareSources), allowed...)
+		bare := bareModelEntries(bareSources)
+		mergeBareMetaHints(metaHints, bare)
+		allowed = append(bare, allowed...)
 	}
 	allowed = h.applyRoutedModelEntries(r.Context(), live, allowed)
+	inheritRoutedMetaHints(metaHints, allowed)
+	allowed = filterVisibleModels(live, allowed)
+	attachModelMeta(allowed, metaHints)
 	writeJSON(w, http.StatusOK, map[string]any{
 		"object": "list",
 		"data":   allowed,
 	})
+}
+
+type modelMetaHint struct {
+	knownTextOnly     bool
+	knownNonReasoning bool
+}
+
+func modelMetaHintFor(mi upstream.ModelInfo) modelMetaHint {
+	return modelMetaHint{
+		knownTextOnly:     mi.SupportsImagesKnown && !mi.SupportsImages,
+		knownNonReasoning: mi.SupportsReasoningKnown && !mi.SupportsReasoning && !mi.OnlyReasoning,
+	}
+}
+
+func mergeBareMetaHints(hints map[string]modelMetaHint, bare []map[string]any) {
+	if len(hints) == 0 {
+		return
+	}
+	for _, entry := range bare {
+		bareID, _ := entry["id"].(string)
+		realms, _ := entry["realms"].([]string)
+		if bareID == "" || len(realms) == 0 {
+			continue
+		}
+		knownTextOnly := false
+		knownNonReasoning := true
+		for _, realm := range realms {
+			h := hints[realm+":"+bareID]
+			if h.knownTextOnly {
+				knownTextOnly = true
+			}
+			if !h.knownNonReasoning {
+				knownNonReasoning = false
+			}
+		}
+		if knownTextOnly || knownNonReasoning {
+			hints[bareID] = modelMetaHint{knownTextOnly: knownTextOnly, knownNonReasoning: knownNonReasoning}
+		}
+	}
+}
+
+func inheritRoutedMetaHints(hints map[string]modelMetaHint, allowed []map[string]any) {
+	if len(hints) == 0 {
+		return
+	}
+	for _, entry := range allowed {
+		id, _ := entry["id"].(string)
+		routedTo, _ := entry["routed_to"].(string)
+		if id == "" || routedTo == "" {
+			continue
+		}
+		if h, ok := hints[routedTo]; ok {
+			hints[id] = h
+		} else {
+			delete(hints, id)
+		}
+	}
+}
+
+// filterVisibleModels 在 models.visible_mode=whitelist 时，只保留命中 models.visible 的最终对外条目。
+// 仅过滤列表展示，不影响点名调用、模型路由目标解析或密钥权限交集。
+func filterVisibleModels(live livecfg.Snapshot, allowed []map[string]any) []map[string]any {
+	if live.VisibleMode != livecfg.ModelsVisibleWhitelist {
+		return allowed
+	}
+	out := make([]map[string]any, 0, len(allowed))
+	for _, entry := range allowed {
+		id, _ := entry["id"].(string)
+		if live.IsModelVisible(id) {
+			out = append(out, entry)
+		}
+	}
+	return out
+}
+
+// attachModelMeta 为 /v1/models 每个条目补充标准 meta 对象（对齐 CC Switch 网关元数据与 models.dev 口径），
+// 保留既有顶层字段不变，仅写出已确认的非空字段，不编造未知能力。
+func attachModelMeta(entries []map[string]any, hints map[string]modelMetaHint) {
+	for _, entry := range entries {
+		id, _ := entry["id"].(string)
+		if meta := buildModelMeta(entry, hints[id]); len(meta) > 0 {
+			entry["meta"] = meta
+		}
+	}
+}
+
+func buildModelMeta(entry map[string]any, hint modelMetaHint) map[string]any {
+	meta := map[string]any{}
+	if name, _ := entry["name"].(string); strings.TrimSpace(name) != "" {
+		meta["name"] = strings.TrimSpace(name)
+	}
+	if ctxLen := int64FromAny(entry["context_length"]); ctxLen > 0 {
+		meta["context_length"] = ctxLen
+	}
+	if maxOut := int64FromAny(entry["max_output_tokens"]); maxOut > 0 {
+		meta["max_output_tokens"] = maxOut
+	}
+	if toolCall, ok := entry["supports_tool_call"].(bool); ok {
+		meta["tool_call"] = toolCall
+	}
+	efforts := stringSliceFromAny(entry["reasoning_supported_efforts"])
+	if supportsReasoning, ok := entry["supports_reasoning"].(bool); ok {
+		meta["reasoning"] = supportsReasoning || len(efforts) > 0
+	} else if entry["only_reasoning"] == true || len(efforts) > 0 {
+		meta["reasoning"] = true
+	} else if hint.knownNonReasoning {
+		meta["reasoning"] = false
+	}
+	if len(efforts) > 0 {
+		meta["reasoning_options"] = []map[string]any{
+			{
+				"type":   "effort",
+				"values": slices.Clone(efforts),
+			},
+		}
+	}
+	if inputMods := inputModalitiesFromEntry(entry, hint); len(inputMods) > 0 {
+		meta["input_modalities"] = inputMods
+	}
+	if len(meta) == 0 {
+		return nil
+	}
+	meta["output_modalities"] = []string{"text"}
+	return meta
+}
+
+func int64FromAny(v any) int64 {
+	switch n := v.(type) {
+	case int64:
+		return n
+	case int:
+		return int64(n)
+	case float64:
+		return int64(n)
+	default:
+		return 0
+	}
+}
+
+func stringSliceFromAny(v any) []string {
+	switch s := v.(type) {
+	case []string:
+		return s
+	case []any:
+		out := make([]string, 0, len(s))
+		for _, item := range s {
+			if str, ok := item.(string); ok && str != "" {
+				out = append(out, str)
+			}
+		}
+		return out
+	default:
+		return nil
+	}
+}
+
+func inputModalitiesFromEntry(entry map[string]any, hint modelMetaHint) []string {
+	switch mods := entry["modalities"].(type) {
+	case map[string][]string:
+		if len(mods["input"]) > 0 {
+			return slices.Clone(mods["input"])
+		}
+	case map[string]any:
+		if input := stringSliceFromAny(mods["input"]); len(input) > 0 {
+			return input
+		}
+	}
+	if entry["supports_images"] == true {
+		return []string{"text", "image"}
+	}
+	if hint.knownTextOnly {
+		return []string{"text"}
+	}
+	return nil
 }
 
 // applyRoutedModelEntries 将 model_routes 中不含 * 通配的精确规则透出到 /v1/models：
@@ -615,11 +802,12 @@ func applyModelEffortFields(entry map[string]any, realm, id string, remoteEffort
 	}
 }
 
-// modelList 模型列表：CN 模型输出统一加 "cn:" 前缀（gateway 路由协议，与 resolveModel
+// modelListWithHints 模型列表与元信息提示：CN 模型输出统一加 "cn:" 前缀（gateway 路由协议，与 resolveModel
 // 对称）；global.enabled=true 时追加 global: 前缀的国际版名单。
 // 纯动态：动态拉取失败/无号 → 该域空列表，无静态兜底。
-func (h *Handler) modelList() []map[string]any {
+func (h *Handler) modelListWithHints() ([]map[string]any, map[string]modelMetaHint) {
 	out := make([]map[string]any, 0)
+	hints := make(map[string]modelMetaHint)
 	hidden := h.loadLive().HiddenModels // models.hidden：被藏起来的不列
 	cnEntry := func(mi upstream.ModelInfo) map[string]any {
 		entry := map[string]any{
@@ -646,6 +834,9 @@ func (h *Handler) modelList() []map[string]any {
 	for _, mi := range h.fetchDynamicModels() {
 		if _, hide := hidden["cn:"+mi.ID]; !hide {
 			out = append(out, cnEntry(mi))
+			if hint := modelMetaHintFor(mi); hint.knownTextOnly || hint.knownNonReasoning {
+				hints["cn:"+mi.ID] = hint
+			}
 		}
 	}
 	// 企业专属模型：域目录（个人号视角）里没有、池里某个企业号自己的目录里有，
@@ -659,6 +850,9 @@ func (h *Handler) modelList() []map[string]any {
 			entry["enterprise_only"] = true
 			delete(entry, "is_default")
 			out = append(out, entry)
+			if hint := modelMetaHintFor(mi); hint.knownTextOnly || hint.knownNonReasoning {
+				hints["cn:"+mi.ID] = hint
+			}
 		}
 	}
 	// global 模型名单：仅 GlobalEnabled=true 时列出（逃生门）。
@@ -690,6 +884,9 @@ func (h *Handler) modelList() []map[string]any {
 			if mi, ok := globalInfos[id]; ok {
 				entry = applyModelInfoFields(entry, mi)
 				remoteCtx, remoteOut = mi.ContextWindow, mi.MaxTokens
+				if hint := modelMetaHintFor(mi); hint.knownTextOnly || hint.knownNonReasoning {
+					hints["global:"+id] = hint
+				}
 			}
 			entry["context_length"] = upstream.ContextWindowListingV4(id, remoteCtx, h.cfg.Upstream.HTTP)
 			if mo, ok := upstream.MaxOutputTokensListingV4(id, remoteOut, h.cfg.Upstream.HTTP); ok {
@@ -704,7 +901,7 @@ func (h *Handler) modelList() []map[string]any {
 			out = append(bareModelEntries(out), out...)
 		}
 	}
-	return out
+	return out, hints
 }
 
 // bareModelEntries 由带前缀的条目生成不带前缀的条目（两域并集，按名字去重）。
@@ -971,8 +1168,16 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 		})
 		crossRouted = true
 		if realm == "" && mode == livecfg.CrossRealmCNFirst {
-			realm, cnFirst = h.cnFirstRealm(tried, bareModel), true
+			cnFirst = true
 		}
+	}
+	var sessionDeadBlocked bool
+	var sessionDeadUntil time.Time
+	if pinned == "" {
+		sessionDeadBlocked, sessionDeadUntil = h.excludeSessionDeadExits(tried, realm)
+	}
+	if cnFirst {
+		realm = h.cnFirstRealm(tried, bareModel)
 	}
 	modelRate := ""
 	if h.cfg.Upstream != nil {
@@ -1051,6 +1256,10 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 	var lastErr error
 	// wafExit 最近一次回 WAF 403 的号所在的出口：末端文案看这个出口是不是整个被拦了。
 	wafExit := ""
+	// sessionDeadKeyHit / sessionDeadHit 本请求最近一次在对话热路径撞上 12153 并触发/命中
+	// 止损熔断门的 (realm, exit)，末端文案据此透出 session_dead_circuit_open 与 Retry-After。
+	var sessionDeadKeyHit sessionDeadKey
+	sessionDeadHit := false
 	// modelBlock 记录本次是否因「模型级冷却」而选不到号（下方 acct==nil 分支填充）。
 	// 默认零值 Blocked=false = 按既有的"没有可用账号"口径报错。
 	var modelBlock pool.ModelBlockStatus
@@ -1319,6 +1528,8 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 
 	// slot 这个请求排队等在途名额的状态（见 waitSlot）。
 	var slot slotWait
+	stickyLimitBlocked := false
+	var stickyEarliest time.Time
 	maxRotate := h.cfg.MaxRotate
 	if exec != nil && exec.maxRotate > 0 && exec.maxRotate < maxRotate {
 		maxRotate = exec.maxRotate
@@ -1326,10 +1537,17 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 	for i := 0; i < maxRotate; i++ {
 		// 在选号之前取：选号和开始等之间放出的名额也能叫醒这个请求。
 		slotFreed := h.cfg.Pool.SlotFreed()
+		var stickyFull map[string]bool
+		pickSkip := tried
+		if pinned == "" && h.cfg.Session != nil && sessKey != "" {
+			if stickyFull = h.cfg.Session.FullUIDsFor(sessKey); len(stickyFull) > 0 {
+				pickSkip = mergeSkipMap(tried, stickyFull)
+			}
+		}
 		if cnFirst {
 			// 国内版优先：每次选号前重定域。换号后国内版可能没有能接的号了，排队醒来后国内版可能又有了；
 			// 绑在国际版号上的会话等国内版有号了也回国内版（下面按域不符解绑）。
-			realm = h.cnFirstRealm(tried, bareModel)
+			realm = h.cnFirstRealm(pickSkip, bareModel)
 		}
 		// 选号：粘性号优先（PickByUIDForModel 已校验该模型可用性 + 在途未满），否则普通轮换。
 		var acct *auth.Auth
@@ -1349,15 +1567,15 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 			}
 		}
 		if acct == nil {
-			// 粘性号用不了时先回到这段对话用过的其他号：上面留着这段对话的前缀缓存。
-			acct = h.pickWarm(sessKey, bareModel, realm, tried)
+			// 粘性号用不了时先回到这段对话用过的其他号：上面留着这段对话的前缀缓存（跳过已达粘性上限的号）。
+			acct = h.pickWarm(sessKey, bareModel, realm, pickSkip)
 		}
 		if acct == nil {
 			// 模型感知 + realm 感知选号：模型非空时启用 6004 模型级冷却豁免
-			// （healthyForModel），realm 谓词过滤跨域账号。
-			acct = h.cfg.Pool.PickExcludingForRealm(tried, bareModel, realm)
+			// （healthyForModel），realm 谓词过滤跨域账号，pickSkip 同时排除已达粘性会话上限的号。
+			acct = h.cfg.Pool.PickExcludingForRealm(pickSkip, bareModel, realm)
 		}
-		if acct == nil && (exec == nil || !exec.skipSlotWait) && h.waitSlot(r.Context(), slotFreed, &slot, tried, bareModel, realm) {
+		if acct == nil && (exec == nil || !exec.skipSlotWait) && h.waitSlot(r.Context(), slotFreed, &slot, pickSkip, bareModel, realm) {
 			// 能接这个请求的号在途都满了，等到有号放出名额（或到了重看的时刻）：再选一次，不算换号。
 			i--
 			continue
@@ -1376,6 +1594,11 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 				}
 				log.Printf("WARN: [server] in-flight full: model=%s 能接的号%s，等了 %.1fs 仍没有空位，回 503",
 					st.model, why, time.Since(slot.since).Seconds())
+			} else if len(stickyFull) > 0 && h.cfg.Pool.ServableIgnoringInFlight(tried, bareModel, realm) {
+				stickyLimitBlocked = true
+				stickyEarliest = h.cfg.Session.EarliestExpiryFor(stickyFull)
+				log.Printf("WARN: [server] sticky session limit reached: model=%s 所有可接账号均已达活跃粘性会话数上限（%d 个），等待老会话过期后恢复",
+					st.model, len(stickyFull))
 			}
 			// 记下"是不是模型级阻塞"。选号返回 nil 有两种完全不同的成因：
 			//   (a) 池子真的没有可用号（账号级冷却/在途占满/积分保底）；
@@ -1442,11 +1665,27 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 				lastErr = err
 				var ue *upstream.Error
 				if errors.As(err, &ue) && ue.Kind == upstream.ErrSessionDead {
-					h.cfg.Pool.DisableAuth(acct, "refresh session dead")
-				} else if !upstream.IsRouteError(err) {
-					h.cfg.Pool.NoteError(acct.UID) // 号的代理连不上不罚号（同下方传输层分支）
+					wasDisabled := h.isAccountDisabled(acct.UID)
+					disabledNow := h.cfg.Pool.DisableAuth(acct, "refresh session dead")
+					if disabledNow {
+						h.notifySessionDead(acct)
+					}
+					fail(acct.UID)
+					if disabledNow {
+						if key, active, until, stop := h.noteSessionDeadBurst(acct, wasDisabled, tried, bareModel, realm, cnFirst, pinned != ""); active {
+							sessionDeadKeyHit, sessionDeadHit = key, true
+							sessionDeadBlocked, sessionDeadUntil = true, until
+							if stop {
+								break
+							}
+						}
+					}
+				} else {
+					if !upstream.IsRouteError(err) {
+						h.cfg.Pool.NoteError(acct.UID) // 号的代理连不上不罚号（同下方传输层分支）
+					}
+					fail(acct.UID)
 				}
-				fail(acct.UID)
 				if !rotateBackoff(i, r.Context()) {
 					break // ctx 取消：终止轮转（refresh 失败换号退避）
 				}
@@ -1506,10 +1745,22 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 					recordAttempt(acct.UID, pool.TokenUsageDelta{}, 0, false, attempt.started, 0)
 					st.status = rue.Status
 					lastErr = rerr
-					if h.cfg.Pool.DisableAuth(acct, "refresh session dead") {
+					wasDisabled := h.isAccountDisabled(acct.UID)
+					disabledNow := h.cfg.Pool.DisableAuth(acct, "refresh session dead")
+					if disabledNow {
 						log.Printf("WARN: [server] chat refresh after 401 acct=%s: 刷新返回 12153，已禁用账号并换号", logfmt.Label(acct.UID, acct.Nickname))
+						h.notifySessionDead(acct)
 					}
 					fail(acct.UID)
+					if disabledNow {
+						if key, active, until, stop := h.noteSessionDeadBurst(acct, wasDisabled, tried, bareModel, realm, cnFirst, pinned != ""); active {
+							sessionDeadKeyHit, sessionDeadHit = key, true
+							sessionDeadBlocked, sessionDeadUntil = true, until
+							if stop {
+								break
+							}
+						}
+					}
 					if !rotateBackoff(i, r.Context()) {
 						break
 					}
@@ -1556,7 +1807,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 				releaseHeld()
 				st.status = http.StatusServiceUnavailable
 				lastErr = terr
-				st.errMsg = terr.Error()
+				st.errMsg = sanitizeLogError(terr.Error())
 				break
 			}
 			// 号的线路出了问题（号的代理连不上，或号此刻被代理池拦着，见 upstream/route.go）：不是这个号的
@@ -1733,9 +1984,20 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 			}
 			// lastErr 携带完整 body（uerr.Msg 在 upstream 侧截断 200 字符，透传语义
 			// 要求原文全量）+ Kind/RetryAfter（末端映射与冷却时长共用）。
+			wasDisabled := kind == upstream.ErrSessionDead && h.isAccountDisabled(acct.UID)
+			activeAuth := kind == upstream.ErrSessionDead && h.cfg.Pool.AuthByUID(acct.UID) == acct
 			lastErr = &upstream.Error{Kind: kind, Status: status, Msg: string(respBody), RetryAfter: uerr.RetryAfter}
 			h.applyErrorPolicyFor(acct, acct.UID, kind, string(respBody), bareModel, uerr)
 			fail(acct.UID)
+			if kind == upstream.ErrSessionDead && activeAuth {
+				if key, active, until, stop := h.noteSessionDeadBurst(acct, wasDisabled, tried, bareModel, realm, cnFirst, pinned != ""); active {
+					sessionDeadKeyHit, sessionDeadHit = key, true
+					sessionDeadBlocked, sessionDeadUntil = true, until
+					if stop {
+						break
+					}
+				}
+			}
 			// WAF IP 级 fail-fast（优先于 rotateBackoff 退避——IP 级拦截时退避无意义）：
 			// 该次 WAF 403 喂入这个号所在出口的 IP 级状态机，若激活（短窗内同出口多号命中，IP 被拦而非
 			// 账号）则同出口的号这次都不再试——继续换同出口的号只会把请求放大 MaxRotate 倍打同一出口 IP，
@@ -1875,6 +2137,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 				st.outcome = reqlog.OutcomeSuccess
 				h.harness.Commit(acctMeta.harnessKey, chatMeta.MessageID)
 				h.cfg.Pool.NoteSuccess(acct.UID)
+				h.clearSessionDeadBurst(acct)
 				// 11102/11158 负缓存清命：该账号该模型实测成功，立即解除避让（不必等 TTL 到期）。
 				// BlockModelClear 按 reason 前缀识别，只清这两类条目、不碰 6004 独立冷却。
 				h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
@@ -2013,6 +2276,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 		st.toks = completionTokens(resp)
 		// 非流式同理：聚合成功（无 error 帧、非空流）才算这一跳成功，事后才记成功/绑粘性。
 		h.cfg.Pool.NoteSuccess(acct.UID)
+		h.clearSessionDeadBurst(acct)
 		h.cfg.Pool.BlockModelClear(acct.UID, bareModel)
 		if sessKey != "" && h.cfg.Session != nil {
 			h.cfg.Session.Bind(sessKey, acct.UID)
@@ -2040,11 +2304,10 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 		code = "upstream_timeout"
 		msg = upstreamTimeoutMessage
 	}
-	// 最后一个号的代理连不上（或号被代理池拦着）：客户端只知道是代理的问题，请求记录（含测活结果）写上
-	// 是哪个代理、为什么。
+	// 最后一个号的代理连不上（或号被代理池拦着）：客户端只知道是代理的问题；请求记录（含测活结果）
+	// 统一由下方 terminalLogError 写入脱敏后的代理名/传输层错误/空正文状态码。
 	if upstream.IsRouteError(lastErr) {
 		msg = "all accounts are temporarily unavailable: the proxy of the account could not be reached, please retry later"
-		st.errMsg = lastErr.Error()
 	}
 	// gateway_hint（末端透传）：上游错误按 Kind + 原文 + 请求形态判定；本地调度类
 	// 错误（无上游原文）固定 no_healthy_account hint。
@@ -2052,6 +2315,23 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 	if slot.timedOut && lastErr == nil {
 		// 号都在、只是都忙（在途满、每分钟请求数或每分钟 Token 数到上限）：说清楚是忙，不是号坏了（见 waitSlot）。
 		msg, hint = h.busyError(&slot)
+	} else if stickyLimitBlocked && lastErr == nil {
+		// 所有原本能接这个请求的账号均已达单账号活跃粘性会话数上限：等老会话 TTL 过期后自动释放。
+		code = "sticky_session_limit_reached"
+		msg = "all eligible accounts have reached their active sticky session limit; retry after existing sessions expire"
+		hint = "sticky_session_limit: raise session_sticky.max_per_account or per-account max_sticky_sessions, shorten session_sticky.ttl, or wait for active sessions to expire"
+		if !stickyEarliest.IsZero() {
+			wait := max(time.Until(stickyEarliest), time.Second)
+			w.Header().Set("Retry-After", strconv.Itoa(int(wait.Seconds())+1))
+		}
+		st.errMsg = "sticky_session_limit_reached"
+	} else if sessionDeadBlocked && lastErr == nil {
+		// 12153 止损熔断门在选号前已拦住全部可接出口：零上游调用快速返回 503 + Retry-After。
+		code = sessionDeadCircuitCode
+		var retrySec int
+		msg, hint, retrySec = sessionDeadCircuitError(sessionDeadUntil)
+		w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+		st.errMsg = fmt.Sprintf("%s: paused until %s", sessionDeadCircuitCode, sessionDeadUntil.Format("15:04:05"))
 	} else if keyGroups != nil && lastErr == nil {
 		// 客户端密钥绑了分组：说清楚是这个密钥能用的号里没有能接的，别让人以为整个池子都挂了。
 		msg = "no account in this API key's groups can take this request right now"
@@ -2075,6 +2355,15 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 				// 有上游原文时原文优先（下方统一）。
 				code = "waf_ip_blocked"
 				msg = "waf ip-level block: upstream firewall is blocking the gateway IP, rotation stopped; retry after the block window expires"
+			}
+		case upstream.ErrSessionDead:
+			if sessionDeadHit {
+				if active, until := h.sessionDead.active(sessionDeadKeyHit); active {
+					code = sessionDeadCircuitCode
+					var retrySec int
+					msg, hint, retrySec = sessionDeadCircuitError(until)
+					w.Header().Set("Retry-After", strconv.Itoa(retrySec))
+				}
 			}
 		case upstream.ErrUpstreamBusy:
 			// 6021 容量排队满（防御路径：正常已在轮转循环内 fail-fast 拦截）。503 +
@@ -2132,6 +2421,9 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 			}
 			status = http.StatusBadRequest
 		}
+	}
+	if !modelBlock.Blocked && st.errMsg == "" && code != "waf_ip_blocked" {
+		st.errMsg = terminalLogError(lastErr)
 	}
 	writeOpenAIErrorHint(w, status, code, msg, hint)
 	st.status = status
@@ -2232,6 +2524,25 @@ func (h *Handler) keyScope(ctx context.Context) (map[string]bool, []string) {
 		return h.cfg.Pool.UIDsOutsideGroups(k.Groups), k.Groups
 	}
 	return map[string]bool{}, nil
+}
+
+// mergeSkipMap 合并两组跳过账号集合；extra 为空时直接返回 base，零额外分配。
+func mergeSkipMap(base, extra map[string]bool) map[string]bool {
+	if len(extra) == 0 {
+		return base
+	}
+	out := make(map[string]bool, len(base)+len(extra))
+	for k, v := range base {
+		if v {
+			out[k] = true
+		}
+	}
+	for k, v := range extra {
+		if v {
+			out[k] = true
+		}
+	}
+	return out
 }
 
 // pickWarm 换号时先回到这段对话最近成功用过、这次还没试过的号（见 session.Router.WarmUIDs），
@@ -2481,7 +2792,9 @@ func (h *Handler) applyErrorPolicyFor(acct *auth.Auth, uid string, kind upstream
 		h.cfg.Pool.CooldownSoftRate(uid, jitterDur(wafCooldownBase), time.Time{}, "waf 403 block")
 	case upstream.ErrSessionDead:
 		if acct != nil {
-			h.cfg.Pool.DisableAuth(acct, "12153 session dead")
+			if h.cfg.Pool.DisableAuth(acct, "12153 session dead") {
+				h.notifySessionDead(acct)
+			}
 		} else {
 			h.cfg.Pool.Disable(uid, "12153 session dead")
 		}
@@ -2563,6 +2876,14 @@ func (h *Handler) applyErrorPolicyFor(acct *auth.Auth, uid string, kind upstream
 
 // gateway401Window 同一账号短窗口内并发 401 合并计数时长。
 const gateway401Window = 5 * time.Second
+
+// notifySessionDead 在账号因 12153 / 刷新失效被禁用后触发只读会话状态探测回调（异步、不阻塞换号）。
+func (h *Handler) notifySessionDead(a *auth.Auth) {
+	if h == nil || a == nil || h.cfg.OnSessionDead == nil {
+		return
+	}
+	h.cfg.OnSessionDead(a)
+}
 
 // claimGateway401Strike 报告 uid 在当前合并窗口内是否应当记入一次网关 401 连败。
 // 同一账号在窗口内并发返回多条 401 只放行首条，后续同窗 401 仍会换号但不重复累加连败计数。

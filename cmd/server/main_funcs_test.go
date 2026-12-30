@@ -30,6 +30,7 @@ import (
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
 	"github.com/yreidev/workbuddy2api-panel/internal/reqlog"
 	"github.com/yreidev/workbuddy2api-panel/internal/scheduler"
+	"github.com/yreidev/workbuddy2api-panel/internal/session"
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 	"github.com/yreidev/workbuddy2api-panel/internal/usage"
 )
@@ -442,16 +443,18 @@ func TestSaveConfig(t *testing.T) {
   "features": {"sanitize_blacklist_fingerprints": true},
   "logging": {"request_client_info": true},
   "pool": {"cross_realm": true, "credit_floor": 9, "expiring_soon": "30m"},
-  "schedule": {"keepalive_renew_before": "72h", "task_slot_jitter": "8m", "task_kind_stagger": "15s", "task_account_delay": "4s", "task_account_jitter": "6s"},
+  "session_sticky": {"max_per_account": 3},
+  "schedule": {"checkin_spread": true, "keepalive_renew_before": "72h", "keepalive_account_delay": "3m", "task_slot_jitter": "8m", "task_kind_stagger": "15s", "task_account_delay": "4s", "task_account_jitter": "6s"},
   "panel": {"update_check": true, "update_channel": "prerelease", "announcements": true},
-  "upstream": {"timeout_seconds": 45, "model_optimization": true},
+  "upstream": {"timeout_seconds": 45, "model_optimization": true, "device_platform": "windows", "device_token_max_age": "5m"},
   "model_routes": [
     {"match": " claude-*haiku* ", "target": "cn:glm-5.2 "},
     {"match": " trae:* ", "targets": [" traecode:cn:* ", " cn:* "]}
   ],
-  "models": {"hidden": ["glm-4.7", "global:gpt-5"]}
+  "models": {"hidden": ["glm-4.7", "global:gpt-5"], "visible_mode": "whitelist", "visible": ["my-alias", "cn:glm-*"]}
 }`
-		got, err := saveConfig([]byte(incoming), path, live, p, up, sch, logStores{})
+		sess := session.New(session.Config{})
+		got, err := saveConfig([]byte(incoming), path, live, p, up, sch, logStores{}, sess)
 		if err != nil {
 			t.Fatalf("saveConfig: %v", err)
 		}
@@ -493,6 +496,12 @@ func TestSaveConfig(t *testing.T) {
 		if want := livecfg.NormalizeHiddenModels([]string{"glm-4.7", "global:gpt-5"}); !reflect.DeepEqual(snap.HiddenModels, want) {
 			t.Fatalf("隐藏模型未热更新: %+v", snap.HiddenModels)
 		}
+		if snap.VisibleMode != livecfg.ModelsVisibleWhitelist {
+			t.Fatalf("可见模式未热更新: %q", snap.VisibleMode)
+		}
+		if want := livecfg.NormalizeVisibleModels([]string{"my-alias", "cn:glm-*"}); !reflect.DeepEqual(snap.VisibleModels, want) {
+			t.Fatalf("可见白名单未热更新: %+v", snap.VisibleModels)
+		}
 		if !up.SanitizeFingerprints.Load() {
 			t.Fatal("up.SanitizeFingerprints 未热更新")
 		}
@@ -502,26 +511,42 @@ func TestSaveConfig(t *testing.T) {
 		if p.CreditFloor() != 9 {
 			t.Fatalf("号池 credit_floor 未热更新: %d", p.CreditFloor())
 		}
+		if sess.MaxPerAccount() != 3 {
+			t.Fatalf("粘性路由 max_per_account 未热更新: %d", sess.MaxPerAccount())
+		}
 		if sch.ExpiringSoonWindow() != 30*time.Minute {
 			t.Fatalf("调度器快过期窗口未热更新: %v", sch.ExpiringSoonWindow())
 		}
 		if sch.KeepaliveRenewBefore() != 72*time.Hour {
 			t.Fatalf("保活提前续期窗口未热更新: %v", sch.KeepaliveRenewBefore())
 		}
+		if !sch.CheckinSpreadEnabled() {
+			t.Fatal("分散签到未热生效")
+		}
 		wantPacing := scheduler.TaskPacing{
-			Configured:    true,
-			SlotJitter:    8 * time.Minute,
-			KindStagger:   15 * time.Second,
-			AccountDelay:  4 * time.Second,
-			AccountJitter: 6 * time.Second,
+			Configured:            true,
+			SlotJitter:            8 * time.Minute,
+			KindStagger:           15 * time.Second,
+			AccountDelay:          4 * time.Second,
+			AccountJitter:         6 * time.Second,
+			KeepaliveAccountDelay: 3 * time.Minute,
 		}
 		if gotPacing := sch.TaskPacing(); gotPacing != wantPacing {
 			t.Fatalf("后台任务节流未热更新: got=%+v want=%+v", gotPacing, wantPacing)
+		}
+		if up.DevicePlatform != upstream.DevicePlatformWindows {
+			t.Fatalf("出站设备画像平台未热更新: %q", up.DevicePlatform)
+		}
+		if up.DeviceTokenMaxAge != 5*time.Minute {
+			t.Fatalf("外部设备令牌超期硬作废未热更新: %v", up.DeviceTokenMaxAge)
 		}
 
 		finalCfg, err := ParseConfig(raw)
 		if err != nil {
 			t.Fatalf("最终文件应通过校验: %v", err)
+		}
+		if !finalCfg.Schedule.CheckinSpread {
+			t.Fatal("分散签到未写回")
 		}
 		if want := restartRequiredFields(finalCfg); !reflect.DeepEqual(got, want) {
 			t.Fatalf("返回值应等于 restartRequiredFields: got %v want %v", got, want)
@@ -832,10 +857,12 @@ func TestEnvUpstreamGzip(t *testing.T) {
 		val  string
 		want bool
 	}{
-		{"", false},
+		{"", true},
 		{"0", false},
 		{"false", false},
 		{"off", false},
+		{"no", false},
+		{" OFF ", false},
 		{"1", true},
 		{"true", true},
 		{"on", true},

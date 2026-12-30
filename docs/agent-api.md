@@ -262,7 +262,7 @@ Body is JSON in either of the two credential formats the panel accepts:
 The body can be:
 
 - a single credential object,
-- an array of credential objects,
+- an array of credential objects (nested or consecutive arrays are also accepted),
 - an object wrapping them: `{"accounts":[...], "proxy_pool":"cn"}`.
 
 Optional proxy routing:
@@ -284,6 +284,8 @@ Response:
   "total": 1,
   "imported": 1,
   "skipped": 0,
+  "duplicates": 0,
+  "failed_files": 0,
   "errors": [],
   "notes": []
 }
@@ -293,7 +295,8 @@ Rules and side effects (same as the panel import):
 
 - Each credential is validated (`uid` must match `[A-Za-z0-9_-]{1,64}`),
   saved atomically into `auths/`, added to the pool and revived (old
-  disable/cooldown state cleared).
+  disable/cooldown state cleared). Duplicate UIDs in one batch are skipped
+  after the first successful item and counted in `duplicates`.
 - Existing accounts keep their previous proxy binding when the credential
   carries none; new accounts go into the selected pool (or default pool) or
   stay unbound.

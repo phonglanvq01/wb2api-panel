@@ -169,7 +169,7 @@ func (c *Client) acquireWebSessionLocked(a *auth.Auth, ws *webSession, referer s
 // 刷新令牌，不带 X-Request-ID / X-Product / X-Requested-With 等请求框架的头。
 // 默认头取安装包里 undici 6.25.0 的源码（未抓包）。
 func (c *Client) fetchDeviceAuthCode(a *auth.Auth) (string, error) {
-	req, err := newAccountRequest(context.Background(), a, http.MethodPost, c.webBase(a)+webDeviceAuthCodePath, nil)
+	req, err := newAccountRequest(withWorkBuddyWire(context.Background(), c.desktopWireKind(wbWireUndiciFetch)), a, http.MethodPost, c.webBase(a)+webDeviceAuthCodePath, nil)
 	if err != nil {
 		return "", err
 	}
@@ -252,7 +252,7 @@ func (c *Client) loginWebSession(a *auth.Auth, ws *webSession, deviceCode, refer
 	q.Set("target", webLoginTarget(referer))
 	u.RawQuery = q.Encode()
 
-	req, err := newAccountRequest(context.Background(), a, http.MethodGet, u.String(), nil)
+	req, err := newAccountRequest(withWorkBuddyWire(context.Background(), wbWireBrowser), a, http.MethodGet, u.String(), nil)
 	if err != nil {
 		return err
 	}
@@ -299,7 +299,7 @@ func (c *Client) followNavigation(hc *http.Client, a *auth.Auth, from *url.URL, 
 			return
 		}
 		loc.Fragment = ""
-		req, err := newAccountRequest(context.Background(), a, http.MethodGet, loc.String(), nil)
+		req, err := newAccountRequest(withWorkBuddyWire(context.Background(), wbWireBrowser), a, http.MethodGet, loc.String(), nil)
 		if err != nil {
 			return
 		}
@@ -328,7 +328,7 @@ func drainClose(resp *http.Response) {
 // webNavigationHeaders 浏览器直接打开页面（导航）的请求头。没有 Referer / Origin。
 func (c *Client) webNavigationHeaders(req *http.Request, a *auth.Auth) {
 	req.Header.Set("Accept", "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/apng,*/*;q=0.8,application/signed-exchange;v=b3;q=0.7")
-	req.Header.Set("User-Agent", c.webUserAgent())
+	req.Header.Set("User-Agent", c.webUserAgentFor(a))
 	req.Header.Set("Upgrade-Insecure-Requests", "1")
 	req.Header.Set("Sec-Fetch-Dest", "document")
 	req.Header.Set("Sec-Fetch-Mode", "navigate")

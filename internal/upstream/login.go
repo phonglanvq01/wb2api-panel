@@ -204,7 +204,7 @@ func (c *Client) loginRequest(method, rawURL, realm string, kind loginKind, tok 
 	if kind == loginKindState {
 		body = bytes.NewReader([]byte("{}"))
 	}
-	req, err := http.NewRequestWithContext(withLoginRoute(context.Background(), tr.Proxy), method, rawURL, body)
+	req, err := http.NewRequestWithContext(withWorkBuddyWire(withLoginRoute(context.Background(), tr.Proxy), c.desktopWireKind(wbWireFramework)), method, rawURL, body)
 	if err != nil {
 		return nil, err
 	}
@@ -235,9 +235,14 @@ func (c *Client) loginHeaders(req *http.Request, realm string, kind loginKind, t
 	if ua := c.daemonUserAgent(realmAuth); ua != "" {
 		req.Header.Set("User-Agent", ua)
 	}
-	c.injectClientIdentity(req, realmAuth)
-	if tok := c.LoginDeviceToken(""); tok != "" {
-		req.Header.Set("X-Device-Token", tok)
+	devTok, devPlat := c.loginDeviceTokenWithMeta(realm, tr.UID)
+	loginPlat := devPlat
+	if loginPlat == "" {
+		loginPlat = c.devicePlatformValue()
+	}
+	c.injectClientIdentityForPlatform(req, realmAuth, loginPlat)
+	if devTok != "" {
+		req.Header.Set("X-Device-Token", devTok)
 	}
 	dt := tr.daemon()
 	switch kind {
@@ -250,10 +255,14 @@ func (c *Client) loginHeaders(req *http.Request, realm string, kind loginKind, t
 		req.Header.Set("X-Custom-Channel-Id", "unknown")
 		if c.attributionClientName() != "SaaS" {
 			devID := loginDeviceID(tr)
+			prof := deviceProfileForSeedPlatform(devID, loginPlat)
 			req.Header.Set("X-Device-Id", devID)
 			req.Header.Set("X-Channel-Device-Id", devID)
-			if name := encodeDeviceNameHeader(loginDeviceName); name != "" {
+			if name := encodeDeviceNameHeader(prof.DeviceName); name != "" {
 				req.Header.Set("X-Device-Name", name)
+			}
+			if pv := prof.platformVersion(); pv != "" {
+				req.Header.Set("X-Client-Platform-Version", pv)
 			}
 		}
 		req.Header.Set("X-No-Authorization", "true")
@@ -428,9 +437,28 @@ func loginAuthStateRetryable(status int, data json.RawMessage, err error) bool {
 // State 或 AuthURL 缺失算错误。每次新开一条登录链路（Trace），授权页地址按官方 openAuthUrl 修饰。
 // proxy 是这次登录走的代理（代理池里的 ID，空为默认线路），记在 Trace 里，后面的请求都走它。
 func (c *Client) LoginAuthState(realm, proxy string) (LoginAuthState, error) {
+	return c.LoginAuthStateWithDevice(realm, proxy, "")
+}
+
+// LoginAuthStateWithDevice 同 LoginAuthState，但允许在原账号重新登录时显式指定既有稳定设备标识
+// （小写 UUID），确保重新登录与后续 sessions/report 沿用同一 X-Device-Id。
+func (c *Client) LoginAuthStateWithDevice(realm, proxy, deviceID string) (LoginAuthState, error) {
+	return c.LoginAuthStateForAccount(realm, proxy, deviceID, "")
+}
+
+// LoginAuthStateForAccount 同 LoginAuthStateWithDevice，额外绑定原账号 UID，
+// 使原账号重新登录的发起授权、轮询令牌与取账号三步均按该 UID 命中按号推送 / 按号目录的
+// X-Device-Token 及对应设备平台画像。
+func (c *Client) LoginAuthStateForAccount(realm, proxy, deviceID, uid string) (LoginAuthState, error) {
 	base, platform, _ := loginEndpoint(realm)
 	tr := NewLoginTrace()
 	tr.Proxy = proxy
+	tr.UID = strings.TrimSpace(uid)
+	if id := strings.ToLower(strings.TrimSpace(deviceID)); isValidDeviceID(id) {
+		tr.DeviceID = id
+	} else {
+		tr.DeviceID = loginDeviceID(tr)
+	}
 	code, msg, data, status, err := c.loginDo(http.MethodPost,
 		base+"/v2/plugin/auth/state?platform="+platform, realm, loginKindState, LoginToken{}, tr)
 	if err != nil {
@@ -539,10 +567,18 @@ func (c *Client) LoginFetchAccount(realm, state string, tok LoginToken, tr Login
 	}
 }
 
+// LoginDeviceID 返回本次登录链路使用的稳定设备标识，供调用方随账号凭证落盘（device_id）。
+func LoginDeviceID(tr LoginTrace) string {
+	return loginDeviceID(tr)
+}
+
 // loginDeviceID 为桌面端 5.13.x 起两域 /v2/plugin/auth/state 生成小写 UUID v4 形状的设备标识
 // （官方 getStableDeviceId：macOS 取小写 IOPlatformUUID 或持久化 randomUUID）。
-// 按本次登录链路的 OwnerID/SessionID 确定性派生，避免全局共用固定常量。
+// 若链路已绑定有效 DeviceID（如原账号重新登录）则直接复用，否则按本次登录链路的 OwnerID/SessionID 确定性派生。
 func loginDeviceID(tr LoginTrace) string {
+	if id := strings.ToLower(strings.TrimSpace(tr.DeviceID)); isValidDeviceID(id) {
+		return id
+	}
 	seed := tr.OwnerID
 	if seed == "" {
 		seed = tr.SessionID

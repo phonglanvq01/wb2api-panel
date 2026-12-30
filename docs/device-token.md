@@ -23,12 +23,14 @@
 ## 二、令牌的来源边界与格式特征
 
 - **来源说明（点到为止）**：`X-Device-Token` 是官方 WorkBuddy 桌面端在向第一方服务发请求时携带的设备请求头。在个人自用排障或协议对齐场景下，用户可通过常见的本机 HTTPS 调试工具（如 Charles、Proxyman、Fiddler、mitmproxy 等）观测**本人设备上正常运行的官方桌面端**发往 `www.workbuddy.cn` 的请求头，确认该字段的形态与刷新周期，再按需通过下文标准接口交给网关使用。
+- **社区对接讨论入口**：不同系统环境下关于外部供票对接与排障的社区讨论可参考 [#38](https://github.com/yreidev/workbuddy2api-panel/issues/38)。第三方社区脚本与本仓库无隶属关系，运行环境、账号安全与合规风险请自行评估；本主仓文档仅维护本网关自身的中立接口契约与配置说明。
 - **格式与长度要求**：
   - 必须为**单行 ASCII 可见文本**，首尾空白会被自动裁剪；
   - **拒绝包含换行或任意 ASCII 控制字符**（防止请求头注入）；
-  - 完整令牌长度可能超过 1 KiB，本网关全部入口（文件、目录、HTTP 推送、环境变量）统一支持最高 **4096 字节**上限。
+  - 完整令牌长度可能超过 1 KiB（部分桌面端含完整特征块时可达数十 KiB），本网关全部入口（文件、目录、HTTP 推送、环境变量）统一支持最高 **64 KiB（65536 字节）** 上限。
 - **时效与一致性**：
   - 该令牌具有时效性，静态手填一次往往只能短期生效；长期使用时建议通过**外部热读文件 / 按号目录**或**面板鉴权推送 API** 定期刷新；
+  - 如需在外部供票断更时「宁缺毋滥」避免继续携带陈旧死票，可开启热生效配置 `upstream.device_token_max_age`（或环境变量 `WB2A_DEVICE_TOKEN_MAX_AGE`，如 `"5m"`；默认 `"0"` 关闭）：开启后只要 `v3:` 明文签发时刻（`issued_at`）或动态来源更新时间超期，网关即自动硬作废停发该头（且绝不回落到更旧的账号文件缓存），面板状态同步标记 `expired: true`（`已超期停发`）；
   - 网关在 **OAuth 登录（`/v2/plugin/auth/state`、`/v2/plugin/auth/token`、取账号）、令牌刷新、对话、联网搜索、积分与签到、模型目录、容量排队** 等全部第一方桌面端通道共用同一套解析来源，确保同一会话从登录签发到后续调用都能一致携带；
   - 多账号场景下，若希望不同账号彼此隔离，请优先使用下文的**按号推送 API** 或**按号目录模式**，避免大量账号共用同一设备标识。
 
@@ -50,7 +52,7 @@
 推送的令牌**仅驻留网关进程内存、绝不写入磁盘**，也不受文件系统挂载或跨主机限制；删除账号时网关会自动清理该账号对应的内存推送令牌。
 
 - **鉴权方式**：与全部管理面板接口一致，使用网关管理员密钥（`api_key`）通过请求头 `Authorization: Bearer <api_key>` 鉴权（客户端密钥无权调用）。
-- **请求限制**：单次请求体上限 16 KiB；`token` 最长 4096 字节且不得含控制字符；`ttl_seconds` 可选，范围 `0`～`86400`（24 小时），省略或为 `0` 表示不设硬过期（超过 5 分钟未更新时仅在状态接口标记 `stale: true`）；按号推送最多同时保留 `2048` 个 UID。
+- **请求限制**：单次请求体上限 128 KiB；`token` 最长 64 KiB（65536 字节）且不得含控制字符；`ttl_seconds` 可选，范围 `0`～`86400`（24 小时），省略或为 `0` 表示不设硬过期（超过 5 分钟未更新或 `v3:` 令牌签发已超 5 分钟时在状态接口标记 `stale: true`）；`platform` 可选（`"windows"` 或 `"macos"`，兼容 `win`/`win32` 与 `mac`/`darwin`），也可改由可选请求头 `X-Device-Platform` 声明（JSON 字段优先于请求头），传入后网关自动让命中该令牌的账号切换对应 OS 设备画像（均留空则沿用全局 `upstream.device_platform`）；按号推送最多同时保留 `2048` 个 UID。
 
 #### 1) 推送全局令牌
 
@@ -58,7 +60,7 @@
 curl -fsS -X PUT "http://127.0.0.1:7863/panel/api/device_token" \
   -H "Authorization: Bearer <你的api_key>" \
   -H "Content-Type: application/json" \
-  -d '{"token":"<你的外部设备令牌>","ttl_seconds":600}'
+  -d '{"token":"<你的外部设备令牌>","ttl_seconds":600,"platform":"windows"}'
 ```
 
 #### 2) 按账号 UID 隔离推送
@@ -69,7 +71,7 @@ UID 仅允许 1～128 位 ASCII 字母、数字、下划线或连字符（与凭
 curl -fsS -X PUT "http://127.0.0.1:7863/panel/api/accounts/<uid>/device_token" \
   -H "Authorization: Bearer <你的api_key>" \
   -H "Content-Type: application/json" \
-  -d '{"token":"<该账号对应的外部设备令牌>","ttl_seconds":600}'
+  -d '{"token":"<该账号对应的外部设备令牌>","ttl_seconds":600,"platform":"windows"}'
 ```
 
 > [!NOTE]
@@ -77,7 +79,7 @@ curl -fsS -X PUT "http://127.0.0.1:7863/panel/api/accounts/<uid>/device_token" \
 
 #### 3) 查询脱敏状态与手动刷新
 
-状态接口**绝不返回令牌完整正文**，仅返回脱敏前缀、字节长度、来源模式与陈旧标记：
+状态接口**绝不返回令牌完整正文**，仅返回脱敏前缀、字节长度、来源模式、平台画像与陈旧标记；对标准 `v3:` 令牌，网关还会零解密读取外层未加密前 9 字节，在在线态（`0x00`）提取真实签发时刻 `issued_at`（用于识别重拷旧文件或重复推送旧票导致的真实陈旧），并在离线降级态（`0x01`）标记 `downgraded: true` 提醒供票端排查网络：
 
 ```bash
 # 查看脱敏健康状态
@@ -99,6 +101,9 @@ curl -fsS -X POST "http://127.0.0.1:7863/panel/api/device_token/refresh" \
   "stale": false,
   "token_prefix": "v3:a1b2…9z",
   "token_len": 1064,
+  "platform": "windows",
+  "effective_platform": "windows",
+  "issued_at": "2026-12-27T00:59:58Z",
   "updated_at": "2026-12-27T01:00:00Z",
   "expires_at": "2026-12-27T01:10:00Z"
 }
@@ -143,7 +148,8 @@ curl -fsS -X DELETE "http://127.0.0.1:7863/panel/api/accounts/<uid>/device_token
 └── default.txt      # 可选：仅用于 OAuth 发起登录等尚未确定 uid 的只读/登录阶段
 ```
 
-- **严格隔离**：对已知 `uid` 的账号，网关只查找 `<dir>/<uid>.txt`（或 `<dir>/<uid>`）；文件不存在、为空或格式非法时**直接返回空（不发送 `X-Device-Token`）**，**绝不回退**到 `default.txt`、其他账号文件、全局推送或静态配置。
+- **严格隔离**：对已知 `uid` 的账号，网关只查找 `<dir>/<uid>.txt`（兼容 `<dir>/<uid>.json` 与无后缀 `<dir>/<uid>`）；文件不存在、为空或格式非法时**直接返回空（不发送 `X-Device-Token`）**，**绝不回退**到 `default.txt`、其他账号文件、全局推送或静态配置。
+- **支持纯文本与 JSON 两种内容格式**：既可直接写入单行 `v3:...` 原文，也可写入 `{"token":"v3:...","platform":"windows"}`（`platform` 可选 `"windows"` 或 `"macos"`，写入后网关按该账号自动切到对应 OS 设备画像）。
 - **文件过滤**：目录统计与校验自动忽略隐藏文件（以 `.` 开头）、子目录、`.tmp` 临时文件与非标准文件名。
 - **原子更新写法**：外部写入文件时请始终「先写同目录临时文件 → 再 `mv` 原子替换」，避免网关在 5 秒热读窗口恰好读到半截内容：
 
@@ -195,9 +201,9 @@ services:
   - 通过面板登录或 `./login.sh` 成功添加账号时，如果当时存在有效外部令牌，网关会将其一并写入该账号的 `device_token` 作为离线兜底；
   - 已有账号重新登录且当前未配置外部实时源时，网关会保留账号原有的 `device_token`，不会误清空。
 - **OAuth 登录专用环境变量（可选，适用于面板登录与 `./login.sh` / `cmd/login`）**：
-  - `CODEBUDDY_LOGIN_DEVICE_TOKEN`：直接传入登录阶段使用的设备令牌（4096 字节上限，优先于文件）；
-  - `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`：指向登录阶段使用的设备令牌文件路径（4096 字节上限）；
-  - 两者均未设置时，面板登录自动复用 `upstream.device_token_file`（含目录模式的 `default.txt`）、全局推送或 `upstream.device_token`，无需重复配置第二份文件。
+  - `CODEBUDDY_LOGIN_DEVICE_TOKEN`：直接传入登录阶段使用的设备令牌（64 KiB 上限，优先于文件）；
+  - `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`：指向登录阶段使用的设备令牌文件路径（64 KiB 上限）；
+  - 两者均未设置时，面板登录自动复用 `upstream.device_token_file`（新号发起读取单文件或目录的 `default.txt`；原账号「重新登录」直接按目标账号 `uid` 命中按号推送或 `<dir>/<uid>.txt` 并在 `auth/state`、`auth/token`、取账号全三步透传与跟随 `platform` 画像）、全局推送或 `upstream.device_token`，无需重复配置第二份文件。
 
 ```bash
 # 命令行登录临时指定外部设备令牌文件示例
@@ -220,12 +226,28 @@ CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE=/path/to/device_token.txt ./login.sh
 4. **账号凭证文件顶层 `device_token`**
 5. **`upstream.device_token` 静态全局兜底**（若已启用按号推送且未设全局推送，对已知 `uid` 账号不回退本项）
 
-> OAuth 登录阶段（`LoginDeviceToken`）在此之前额外优先检查 `CODEBUDDY_LOGIN_DEVICE_TOKEN` > `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`，未设时无缝回落上述规则。
+> OAuth 登录阶段（`LoginDeviceTokenForRealm`）在此之前额外优先检查 `CODEBUDDY_LOGIN_DEVICE_TOKEN` > `CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE`，未设时无缝回落上述规则。
+>
+> **国际版隔离保护**：当账号属于国际版（`realm=global`）或发起国际版 OAuth 登录时，网关**绝不会**继承全局共享来源（单文件 `upstream.device_token_file`、目录 `default.txt`、全局 HTTP 推送或全局静态 `upstream.device_token`），避免把国内版设备令牌混发到 `www.workbuddy.ai`；仅当管理员显式为该国际版账号配置了按号推送、按号目录 `<uid>.txt`、账号凭证 `device_token` 或命令行登录环境变量时才附带。
+
+> [!WARNING]
+> **多号与跨平台供票注意事项**
+> - **平台画像一致性（支持自动对齐）**：网关默认设备画像为 `macos`（Apple Silicon）。由于 `v3:` 令牌除明文前 9 字节（模式位与毫秒时间戳）外其余平台信息均在密文内，网关不会解密令牌密文，而是提供两种安全对齐方式：在「配置 → 上游与高级 → 默认出站设备画像」切换为 **`windows`**（热生效），或在推送 API（JSON `"platform": "windows"` 或请求头 `X-Device-Platform: windows`）/ JSON 令牌文件中显式声明平台让对应账号自动切换，避免图灵密文 OS 与 HTTP 请求头前后矛盾；不接外部供票时保持默认 `macos` 即可（官方 Windows 客户端额外带闭源 `qimei.node`，macOS 本身不带）。
+> - **避免同设备指纹多号并发**：按号目录模式下，若多个 `<uid>.txt` 实际都来自同一台宿主机或同一运行环境循环采集，底层硬件指纹仍可能指向同一设备；请配合合理限频（如 `pool.max_rpm`）并避免对国内版大号池频繁执行全量测活。
 
 ### 2. 发送范围
 
-- **会按需发送的通道**（仅在解析结果非空时发送）：WorkBuddy 第一方桌面端接口——OAuth 登录全三步（`auth/state`、`auth/token`、取账号）、令牌刷新、对话（`/v2/chat/completions`）、联网搜索（`/agenttool/v1/search`）、模型目录、积分查询、每日签到、容量排队、桌面端事件上报。
+- **会按需发送的通道**（仅在解析结果非空时发送）：WorkBuddy 第一方桌面端接口——OAuth 登录全三步（`auth/state`、`auth/token`、取账号）、会话上报与心跳（`sessions/report`、`sessions/heartbeat`、`sessions/status`）、令牌刷新、对话（`/v2/chat/completions`）、联网搜索（`/agenttool/v1/search`）、模型目录、积分查询、每日签到、容量排队、桌面端事件上报。
 - **绝不发送的通道**：官网网页接口（成长中心、补偿、礼包等）、小程序接口、公开静态资源（如 `models.dev`）以及多平台其他上游。
+
+### 3. 外部脚本对接通用避坑
+
+无论外部供票脚本是自写还是社区方案，对接本网关时请留意以下契约细节：
+
+- **不要直接改写运行期 `auths/` 凭证 JSON**：网关运行期会在定时保活与 401 按需刷新时原子写回 `auths/workbuddy-<uid>.json`。外部脚本直接修改该文件容易与一次性 `refresh_token` 轮换写盘冲突，也无法享受即时推送或 5 秒热读；请统一经由**面板推送 API** 或**外部文件 / 按号目录**（`upstream.device_token_file`）注入。
+- **注意发送端的长度上限**：部分外部脚本默认将令牌长度限制在 4 KiB（4096 字节），而完整桌面端 `v3:` 令牌（含 `#0#` 分段附加块）可能达到数十 KiB。如在发送端遇到超长截断或报错，请调大发送端上限（本网关全链路已支持最高 64 KiB 令牌正文、128 KiB 推送请求体），并去除首尾换行。
+- **核对接口路径与只读挂载方式**：不同开源项目的推送接口路径并不一致，本网关固定为 `PUT /panel/api/device_token`（全局）与 `PUT /panel/api/accounts/{uid}/device_token`（按号），鉴权头为 `Authorization: Bearer <api_key>`；若外部工具只支持自定义路径或仅支持写文件，建议采用「同目录临时文件 + `mv` 原子替换」并向容器只读挂载父目录，配合 `upstream.device_token_file` 接入。
+- **保持平台画像一致并核对真实签发时刻**：通过全局 `upstream.device_platform` 或每票 `platform` / `X-Device-Platform` 让网关出站画像与供票端操作系统保持一致；对接完成后，在面板「配置 → 上游与高级」与「账号详情」点「立即检查」，确认 `issued_at` 随刷新周期更新（避免重复写入旧票）且未出现 `downgraded`（离线降级态）或 `expired`（超期停发）。
 
 ---
 
@@ -235,12 +257,14 @@ CODEBUDDY_LOGIN_DEVICE_TOKEN_FILE=/path/to/device_token.txt ./login.sh
 
 1. **全局对接总览（「配置 → 上游与高级」）**：顶部「外部设备令牌（`X-Device-Token`）对接状态」卡片实时展示对接是否就绪、当前生效模式、脱敏前缀与字节长度、覆盖账号数、最近更新时间与 TTL 到期时间，支持「立即检查」、清空内存推送、一键复制占位推送 `curl`，并可在同页「出站请求 → 外部设备令牌路径」直接保存热生效的 `upstream.device_token_file` 路径。
 2. **单账号命中核对（「账号池 → 点击账号详情」）**：详情抽屉新增「外部设备令牌」一节（对应接口 `GET /panel/api/accounts/{uid}/device_token`），按网关真实解析优先级展示该账号当前是否命中、命中的具体来源（按号推送 / 按号目录 / 单文件 / 全局推送 / 账号凭证缓存 / 静态配置）与脱敏指纹，支持立即检查、复制该账号专属的按号推送 `curl` 与清除该号内存推送。
-3. **国内版登录前自检（「账号池 → 添加账号 / 重新登录」）**：国内版授权弹窗顶部同步展示脱敏就绪横幅与手动刷新按钮。
+3. **国内版登录前自检（「账号池 → 添加账号 / 重新登录」）**：添加新账号时顶部展示全局脱敏就绪横幅；原账号「重新登录」时按目标账号 `uid` 核对并展示该号实际命中的令牌状态（按号目录/按号推送缺号时会明确提示未命中），支持手动刷新。
 
 | 现象 | 常见原因 | 排查方法 |
 |---|---|---|
-| `ready: false` / 面板提示文件异常 | 文件不存在、权限不可读、内容为空、超过 4096 字节、或包含多余换行/控制字符 | 检查容器内路径是否存在、文件权限是否可读、确认 `wc -c` ≤ 4096 且只有一行纯文本 |
+| `ready: false` / 面板提示文件异常 | 文件不存在、权限不可读、内容为空、超过 64 KiB、或包含多余换行/控制字符 | 检查容器内路径是否存在、文件权限是否可读、确认 `wc -c` ≤ 65536 且只有一行纯文本 |
 | 宿主机更新了文件，但网关 `updated_at` 不变 | Docker 使用了单文件 bind mount，宿主机 `mv` 换了 inode | 改为挂载父目录（`-v ./device-tokens:/app/device-tokens:ro`）并重启容器 |
-| 面板提示「令牌可能已过期」（`stale: true`） | 动态文件或内存推送距上次更新已超过 5 分钟 | 检查外部更新流程是否仍在运行，确认写入或推送后点击「立即重读」验证 `updated_at` 刷新 |
+| 面板提示「令牌已超过 5 分钟未更新或签发超时」（`stale: true`） | 动态文件/推送距上次更新超过 5 分钟，或重拷/重推的 `v3:` 令牌其明文签发时刻（`issued_at`）本身已超 5 分钟 | 检查外部供票端是否真正重新采票（而非重复写入旧票），确认后点击「立即检查」核对 `issued_at` 与 `updated_at` |
+| 面板提示「已超期停发」（`expired: true`） | 开启了 `upstream.device_token_max_age`（如 `5m`），且当前令牌的 `issued_at` 或文件 `mtime` / 推送时间已超过该阈值 | 检查供票端是否正常刷新，刷新后点「立即检查」即可恢复就绪；如仅希望提示而不停发可将 `device_token_max_age` 改回 `0` |
+| 面板提示「离线降级态」（`downgraded: true`） | `v3:` 令牌外层首字节为 `0x01`，说明外部供票端采票时未能连上图灵服务而吐出离线降级票 | 检查供票机出站网络与代理连通性，恢复后重新采票并刷新状态 |
 | 按号目录模式下某个新号未带上令牌 | 目录下缺少该账号的 `<uid>.txt`（目录模式严格不回退） | 核对账号完整 `uid` 与文件名 `<uid>.txt` 是否完全一致 |
 | 调用推送 API 返回 `400` 或 `401` | `401` 为 `Authorization: Bearer <api_key>` 缺失或误用客户端密钥；`400` 为 JSON 格式错误、令牌含控制字符/超长、UID 非法或 `ttl_seconds` 超出 `0..86400` | 检查 `api_key` 是否为管理员密钥，核对响应体 `error` 字段具体提示 |

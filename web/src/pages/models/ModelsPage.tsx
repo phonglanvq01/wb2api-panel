@@ -13,7 +13,8 @@ import { dateTime, fmtK, timeMs } from '../../lib/format'
 import { t } from '../../lib/i18n'
 import { localized } from '../../lib/i18n-server'
 import {
-  blockedFromConfig, EMPTY_MODEL_FILTER, filterModels, hiddenFromConfig, hiddenModelSet, modelAvailability, modelBlockState, probeFor,
+  blockedFromConfig, EMPTY_MODEL_FILTER, filterModels, hiddenFromConfig, hiddenModelSet, isModelVisible,
+  modelAvailability, modelBlockState, probeFor, visibleFromConfig, visibleModeFromConfig,
   type Capability, type EffortFilter, type ModelAvailability, type ModelBlockState, type ModelFilter, type ModelSort, type PromoFilter, type RealmFilter,
 } from '../../lib/models'
 import { qk, useConfig, useGroups, useModels, useOverview, useProbes, useProviders, useRecentRequests } from '../../lib/queries'
@@ -25,6 +26,7 @@ import { InfoTip, Panel } from '../../components/Panel'
 import { ChannelBlockedModels } from './ChannelBlockedModels'
 import { HiddenModels } from './HiddenModels'
 import { ModelRoutes } from './ModelRoutes'
+import { VisibleModels } from './VisibleModels'
 import { TargetSelect } from '../../components/TargetSelect'
 
 function probeDays(ts?: string): number | null {
@@ -111,13 +113,14 @@ function Efforts({ m }: { m: Model }) {
   return <span className="flex flex-wrap gap-1">{eff.map((e) => <Chip key={e} size="sm" variant="soft" color="warning">{e}</Chip>)}</span>
 }
 
-function ModelName({ m, block, showTarget }: { m: Model; block: ModelBlockState; showTarget: boolean }) {
+function ModelName({ m, block, unlisted, showTarget }: { m: Model; block: ModelBlockState; unlisted?: boolean; showTarget: boolean }) {
   // 描述优先用上游英文原文（descriptionEn），没有就词典翻中文原文
   const desc = localized(m.description_en, m.description)
-  const caps: [string, 'success' | 'warning' | 'accent' | 'danger'][] = []
+  const caps: [string, 'success' | 'warning' | 'accent' | 'danger' | 'default'][] = []
   if (block.hidden) caps.push(['对外隐藏', 'danger'])
   if (block.channelBlocked) caps.push(['渠道禁用', 'danger'])
   else if (block.poolBlocked) caps.push(['全池屏蔽', 'danger'])
+  else if (!block.hidden && unlisted) caps.push(['白名单外', 'default'])
   if (m.enterprise_only) caps.push(['企业专属', 'accent'])
   if (m.is_default) caps.push(['默认', 'success'])
   if (m.supports_tool_call) caps.push([parseModelTarget(m.id).product === 'workbuddy' ? '工具' : '工具协议', 'warning'])
@@ -188,6 +191,8 @@ export function ModelsPage() {
   const config = useConfig()
   const hidden = useMemo(() => hiddenModelSet(config.data ? hiddenFromConfig(config.data.config) : []), [config.data])
   const channelBlockedList = useMemo(() => (config.data ? blockedFromConfig(config.data.config) : []), [config.data])
+  const visibleMode = config.data ? visibleModeFromConfig(config.data.config) : 'all'
+  const visibleList = useMemo(() => (config.data ? visibleFromConfig(config.data.config) : []), [config.data])
   const overview = useOverview()
   const providers = useProviders()
   const groups = useGroups()
@@ -213,6 +218,7 @@ export function ModelsPage() {
     [list, hidden, channelBlockedList, overview.data?.accounts, providers.data?.accounts, groups.data],
   )
   const blockOf = (m: Model): ModelBlockState => blockMap.get(m.id) ?? { hidden: false, channelBlocked: false, poolBlocked: false, blocked: false }
+  const isUnlisted = (m: Model) => visibleMode === 'whitelist' && !isModelVisible(m.id, visibleMode, visibleList)
   const avail = (m: Model) => modelAvailability(m.id, overview.data?.model_locks || [], recent.data || [], fmtEventTime, blockOf(m))
   const blockedCount = useMemo(() => list.filter((m) => blockMap.get(m.id)?.blocked).length, [list, blockMap])
   const unblockedCount = list.length - blockedCount
@@ -233,6 +239,7 @@ export function ModelsPage() {
   return (
     <div className="flex flex-col gap-4">
       <ModelRoutes />
+      <VisibleModels />
       <ChannelBlockedModels />
       <HiddenModels />
       <Panel
@@ -318,7 +325,7 @@ export function ModelsPage() {
                   <Table.Body>
                     {shown.map((m) => (
                       <Table.Row key={m.id} id={m.id}>
-                        <Table.Cell><div className="max-w-72"><ModelName m={m} block={blockOf(m)} showTarget={multiProduct} /></div></Table.Cell>
+                        <Table.Cell><div className="max-w-72"><ModelName m={m} block={blockOf(m)} unlisted={isUnlisted(m)} showTarget={multiProduct} /></div></Table.Cell>
                         <Table.Cell><AvailabilityCell av={avail(m)} /></Table.Cell>
                         <Table.Cell><RateCell m={m} /></Table.Cell>
                         <Table.Cell>{m.default_effort ? <Chip size="sm" variant="soft" color="success">{m.default_effort}</Chip> : <span className="text-muted">—</span>}</Table.Cell>
@@ -335,7 +342,7 @@ export function ModelsPage() {
             <div className="flex flex-col gap-3">
               {shown.map((m) => (
                 <Card key={m.id} variant="secondary" className="gap-3 p-4">
-                  <ModelName m={m} block={blockOf(m)} showTarget={multiProduct} />
+                  <ModelName m={m} block={blockOf(m)} unlisted={isUnlisted(m)} showTarget={multiProduct} />
                   <dl className="grid grid-cols-[auto_1fr] gap-x-4 gap-y-2 text-sm">
                     <dt className="text-muted">状态</dt><dd><AvailabilityCell av={avail(m)} /></dd>
                     <dt className="text-muted">积分倍率</dt><dd><RateCell m={m} /></dd>

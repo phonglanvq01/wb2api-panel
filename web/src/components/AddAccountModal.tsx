@@ -12,11 +12,12 @@ import {
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { accountName, creditsText, MANUAL_DISABLE_REASON } from '../lib/accounts'
 import { api, errorMessage, post, upload } from '../lib/api'
+import { accountImportForm, annotateImportMessage } from '../lib/importAccounts'
 import { copyText } from '../lib/clipboard'
 import { deviceTokenMetaParts, deviceTokenModeLabel } from '../lib/deviceToken'
 import { t } from '../lib/i18n'
 import { defaultPoolOf, poolSummary } from '../lib/proxies'
-import { qk, useDeviceToken, useProxies } from '../lib/queries'
+import { qk, useAccountDeviceToken, useDeviceToken, useProxies } from '../lib/queries'
 import { TARGETS } from '../lib/targets'
 import type { DeviceTokenRefreshResp, ImportResp, LoginPoll, LoginStart } from '../lib/types'
 import { BusyButton } from './Feedback'
@@ -138,10 +139,12 @@ function AddAccountBody({ onClose }: { onClose: () => void }) {
   )
 }
 
-/** 国内版添加账号时展示外部 X-Device-Token 脱敏健康状态，支持手动刷新 */
-function DeviceTokenBanner() {
+/** 国内版添加/重新登录账号时展示外部 X-Device-Token 脱敏健康状态（重登时按目标账号 UID 核对），支持手动刷新 */
+function DeviceTokenBanner({ uid }: { uid?: string }) {
   const qc = useQueryClient()
-  const { data, isLoading, isError, error, refetch } = useDeviceToken(true)
+  const globalQ = useDeviceToken(!uid)
+  const acctQ = useAccountDeviceToken(uid ?? null, !!uid)
+  const { data, isLoading, isError, error, refetch } = uid ? acctQ : globalQ
   const [refreshing, setRefreshing] = useState(false)
   const mountedRef = useRef(true)
 
@@ -155,11 +158,16 @@ function DeviceTokenBanner() {
     try {
       const res = await post<DeviceTokenRefreshResp>('device_token/refresh', {})
       if (res.status) qc.setQueryData(qk.deviceToken, res.status)
+      let latest = res.status
+      if (uid) {
+        const next = await acctQ.refetch()
+        if (next.data) latest = next.data
+      }
       if (!mountedRef.current) return
-      if (res.ok && res.status?.ready) {
-        toast.success(`设备令牌状态已刷新（${deviceTokenModeLabel(res.status)}）`)
+      if (res.ok && latest?.ready) {
+        toast.success(`设备令牌状态已刷新（${deviceTokenModeLabel(latest)}）`)
       } else {
-        toast.info(res.status?.hint || '当前未检测到外部设备令牌')
+        toast.info(latest?.hint || '当前未检测到外部设备令牌')
       }
     } catch (e) {
       if (mountedRef.current) toast.danger('刷新状态失败：' + errorMessage(e))
@@ -198,10 +206,12 @@ function DeviceTokenBanner() {
   const metaParts = deviceTokenMetaParts(data)
 
   if (data.ready) {
-    const status = data.stale ? 'warning' : 'success'
-    const title = data.stale
-      ? `外部设备令牌待更新 · ${deviceTokenModeLabel(data)}`
-      : `外部设备令牌已就绪 · ${deviceTokenModeLabel(data)}`
+    const status = data.downgraded || data.stale ? 'warning' : 'success'
+    const title = data.downgraded
+      ? `外部设备令牌离线降级 · ${deviceTokenModeLabel(data)}`
+      : data.stale
+        ? `外部设备令牌待更新 · ${deviceTokenModeLabel(data)}`
+        : `外部设备令牌已就绪 · ${deviceTokenModeLabel(data)}`
     return (
       <Alert status={status}>
         <Alert.Indicator />
@@ -211,7 +221,8 @@ function DeviceTokenBanner() {
               <Alert.Title>{title}</Alert.Title>
               <Alert.Description className="break-words text-xs">
                 {metaParts.join(' · ') || '已配置静态设备令牌'}
-                {data.stale ? '（已超过 5 分钟未更新，建议检查外部同步）' : ''}
+                {data.downgraded ? '（检测到 v3 令牌外层为离线降级态，建议检查供票端网络）' : ''}
+                {data.stale ? '（签发或更新时间已超过 5 分钟，建议检查外部同步）' : ''}
                 {data.hint ? ` · ${data.hint}` : ''}
               </Alert.Description>
             </div>
@@ -224,13 +235,39 @@ function DeviceTokenBanner() {
     )
   }
 
+  if (data.expired) {
+    return (
+      <Alert status="danger">
+        <Alert.Indicator />
+        <Alert.Content>
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 flex-1">
+              <Alert.Title>外部设备令牌已超期停发 · {deviceTokenModeLabel(data)}</Alert.Title>
+              <Alert.Description className="break-words text-xs">
+                {[metaParts.join(' · '), data.hint].filter(Boolean).join(' · ')}
+              </Alert.Description>
+            </div>
+            <Button size="sm" variant="secondary" className="shrink-0" isDisabled={refreshing} onPress={() => void refresh()}>
+              <ArrowsRotateRight />刷新
+            </Button>
+          </div>
+        </Alert.Content>
+      </Alert>
+    )
+  }
+
+  const missingConfigured = data.source !== 'none' || (!!data.mode && data.mode !== 'none')
   return (
-    <Alert status="accent">
+    <Alert status={missingConfigured ? 'warning' : 'accent'}>
       <Alert.Indicator />
       <Alert.Content>
         <div className="flex items-start justify-between gap-2">
           <div className="min-w-0 flex-1">
-            <Alert.Title>未配置外部设备令牌（可选）</Alert.Title>
+            <Alert.Title>
+              {missingConfigured
+                ? `${uid ? '该账号未命中外部设备令牌' : '外部设备令牌未就绪'} · ${deviceTokenModeLabel(data)}`
+                : '未配置外部设备令牌（可选）'}
+            </Alert.Title>
             <Alert.Description className="break-words text-xs">
               {data.hint || '如需附加 X-Device-Token，可配置 upstream.device_token_file（单文件或按号目录）或调用面板推送 API（PUT /panel/api/device_token）。'}
             </Alert.Description>
@@ -343,7 +380,7 @@ function LoginPanel({ realm, onClose, account }: { account?: ReloginTarget; real
 
   return (
     <div className="flex flex-col gap-4">
-      {realm === 'cn' && <DeviceTokenBanner />}
+      {realm === 'cn' && <DeviceTokenBanner uid={account?.uid} />}
       {account && <p className="text-sm">请用原账号「{accountName(account)}」（{realm === 'global' ? '国际版' : '国内版'}）授权。登录其他账号不会覆盖原记录。</p>}
       {!account && realm === 'global' && <p className="text-sm text-muted">国际版登录后，网关自动完成注册地区、激活与试用额度领取（如开启「添加后立即签到」也会同步尝试签到）。</p>}
       {!account && <PoolPicker
@@ -365,23 +402,25 @@ function ImportPanel() {
   const [busy, setBusy] = useState(false)
   const [pool, setPool] = useState(DEFAULT_POOL)
   const [result, setResult] = useState<ImportResp | null>(null)
+  const [fileNames, setFileNames] = useState<string[]>([])
   const [error, setError] = useState('')
 
-  const onFile = async (file: File) => {
-    setBusy(true)
+  const onFiles = async (files: File[]) => {
     setResult(null)
     setError('')
-    const fd = new FormData()
-    fd.append('file', file)
-    fd.append('proxy_pool', poolParam(pool))
+    if (!files.length) return
+    const names = files.map((f) => f.name)
+    setFileNames(names)
+    setBusy(true)
     try {
+      const fd = accountImportForm(files, poolParam(pool))
       const r = await upload<ImportResp>('import', fd)
       setResult(r)
       void qc.invalidateQueries({ queryKey: qk.overview })
       void qc.invalidateQueries({ queryKey: qk.proxies })
       if (r.imported > 0) void qc.invalidateQueries({ queryKey: qk.packages, refetchType: 'none' })
     } catch (e) {
-      setError('导入失败：' + errorMessage(e))
+      setError('导入失败：' + annotateImportMessage(errorMessage(e), names))
     } finally {
       setBusy(false)
     }
@@ -389,6 +428,7 @@ function ImportPanel() {
 
   const errors = result?.errors ?? []
   const notes = result?.notes ?? []
+  const failed = result ? Math.max(0, result.skipped - (result.duplicates ?? 0)) : 0
   return (
     <div className="flex flex-col gap-3">
       <p className="text-sm text-muted">选择账号池「导出凭证」得到的 JSON 文件（单个或批量都行），或 cockpit tools 导出的账号数组。网关导出的文件会原样保留企业版、国际版等信息；cockpit tools 的文件没有这些，按域名判断国内版 / 国际版。</p>
@@ -402,10 +442,10 @@ function ImportPanel() {
       <FileDropZone
         accept=".json,application/json"
         title="拖拽 JSON 凭证文件到这里"
-        hint="支持网关导出的单个／批量文件或 cockpit tools 账号数组"
-        buttonLabel="选择 JSON 文件"
+        hint="可按 ⌘ 或 Shift 多选，也可拖入多个文件。支持单对象、嵌套或连续数组。每批合计 ≤ 32 MiB；相同 UID 只保存首个成功项。"
+        buttonLabel="选择 JSON 文件（可多选）"
         busy={busy}
-        onFile={onFile}
+        onFiles={onFiles}
       />
       {error && <p className="text-sm text-danger">{error}</p>}
       {result && (
@@ -413,14 +453,16 @@ function ImportPanel() {
           <Alert.Indicator />
           <Alert.Content>
             <Alert.Title>
-              导入完成：成功 {result.imported} 个{result.skipped ? '，跳过 ' + result.skipped + ' 个' : ''}
-              {errors.length ? '，' + errors.length + ' 个出错' : ''}
+              {result.imported ? '导入完成' : '未导入账号'}：成功 {result.imported} 项
+              {failed > 0 && `，失败 ${failed} 项`}
+              {result.duplicates > 0 && `，跳过重复 ${result.duplicates} 项`}
+              {result.failed_files > 0 && `，另有 ${result.failed_files} 个文件无法读取或解析`}
             </Alert.Title>
             {(errors.length > 0 || notes.length > 0) && (
               <Alert.Description>
-                <ul className="mt-1 list-disc space-y-0.5 pl-4 text-xs">
-                  {errors.map((e, i) => <li key={'e' + i} className="break-all">{e}</li>)}
-                  {notes.map((n, i) => <li key={'n' + i} className="break-all">{n}</li>)}
+                <ul className="mt-1 max-h-48 overflow-auto list-disc space-y-0.5 pl-4 text-xs">
+                  {errors.map((e, i) => <li key={'e' + i} className="break-all">{annotateImportMessage(e, fileNames)}</li>)}
+                  {notes.map((n, i) => <li key={'n' + i} className="break-all">{annotateImportMessage(n, fileNames)}</li>)}
                 </ul>
               </Alert.Description>
             )}

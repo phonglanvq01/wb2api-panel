@@ -195,7 +195,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		redisMode = "upstash"
 	}
 	if cfg.SessionSticky.Enabled {
-		sessRouter = session.New(sessionConfig(cfg.SessionTTL, cfg.SessionGCInterval, store, p))
+		sessRouter = session.New(sessionConfig(cfg.SessionTTL, cfg.SessionGCInterval, cfg.SessionSticky.MaxPerAccount, store, p))
 		sessRouter.LoadFromStore() // 启动时从 Redis 恢复粘性（读操作仅此处）
 		sessRouter.StartGC()
 		defer sessRouter.StopGC()
@@ -212,6 +212,12 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 			return sessRouter.Count()
 		}
 		return 0
+	}
+	var sessCounts func() map[string]int
+	var sessLimit func() int
+	if sessRouter != nil {
+		sessCounts = sessRouter.AccountCounts
+		sessLimit = sessRouter.MaxPerAccount
 	}
 
 	wireModelCatalog(p, up) // 位于 up 装配之后：倍率表与目录由探测下发，选号时读实时快照
@@ -234,6 +240,8 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	// 出站 TLS 指纹伪装（默认开）：关掉回落标准库 TLS。改这项要重启。
 	upstream.SetTLSMimic(cfg.Upstream.TLSFingerprint)
 	up.DeviceTokenFile = cfg.Upstream.DeviceTokenFile
+	up.DevicePlatform = cfg.Upstream.DevicePlatform
+	up.DeviceTokenMaxAge = cfg.DeviceTokenMaxAgeDur
 	up.PassthroughIP = cfg.Upstream.PassthroughIP
 	up.ModelOptimization.Store(cfg.Upstream.ModelOptimization)
 	up.UpstreamGzip.Store(envUpstreamGzip())
@@ -263,6 +271,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		Pool:           p,
 		Upstream:       up,
 		CheckinHours:   cfg.Schedule.CheckinHours,
+		CheckinSpread:  cfg.Schedule.CheckinSpread,
 		TravelHours:    cfg.Schedule.TravelHours,
 		ActivityHours:  cfg.Schedule.ActivityHours,
 		KeepaliveHours: cfg.Schedule.KeepaliveHours,
@@ -280,16 +289,19 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		IncludeDisabledInTasks: cfg.Schedule.IncludeDisabledInTasks,
 		KeepaliveRenewBefore:   cfg.KeepaliveRenewBeforeDur,
 		TaskPacing: scheduler.TaskPacing{
-			Configured:    true,
-			SlotJitter:    cfg.TaskSlotJitterDur,
-			KindStagger:   cfg.TaskKindStaggerDur,
-			AccountDelay:  cfg.TaskAccountDelayDur,
-			AccountJitter: cfg.TaskAccountJitterDur,
+			Configured:            true,
+			SlotJitter:            cfg.TaskSlotJitterDur,
+			KindStagger:           cfg.TaskKindStaggerDur,
+			AccountDelay:          cfg.TaskAccountDelayDur,
+			AccountJitter:         cfg.TaskAccountJitterDur,
+			KeepaliveAccountDelay: cfg.KeepaliveAccountDelayDur,
 		},
 	})
 	switch {
 	case !cfg.Schedule.CheckinEnabled:
 		log.Printf("签到已禁用（schedule.checkin_enabled=false）")
+	case sch.CheckinSpreadEnabled():
+		log.Printf("签到已启用：%v 点（个人号分散签到，国内版个人号随签随跑连登管家，最后一个时点查企业号额度并执行多平台签到）", cfg.Schedule.CheckinHours)
 	default:
 		log.Printf("签到已启用：%v 点（签到 + 余额查询解冻）", cfg.Schedule.CheckinHours)
 	}
@@ -312,8 +324,13 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	} else {
 		log.Printf("token 保活已启用：%v 点（每次全量刷新）", cfg.Schedule.KeepaliveHours)
 	}
-	log.Printf("后台任务节流：启动随机延迟 0–%s，同槽错峰 %s，账号间隔 %s + 0–%s 随机",
-		cfg.TaskSlotJitterDur, cfg.TaskKindStaggerDur, cfg.TaskAccountDelayDur, cfg.TaskAccountJitterDur)
+	if cfg.KeepaliveAccountDelayDur > 0 {
+		log.Printf("后台任务节流：启动随机延迟 0–%s，同槽错峰 %s，账号间隔 %s + 0–%s 随机（保活独立间隔 %s）",
+			cfg.TaskSlotJitterDur, cfg.TaskKindStaggerDur, cfg.TaskAccountDelayDur, cfg.TaskAccountJitterDur, cfg.KeepaliveAccountDelayDur)
+	} else {
+		log.Printf("后台任务节流：启动随机延迟 0–%s，同槽错峰 %s，账号间隔 %s + 0–%s 随机",
+			cfg.TaskSlotJitterDur, cfg.TaskKindStaggerDur, cfg.TaskAccountDelayDur, cfg.TaskAccountJitterDur)
+	}
 	switch {
 	case !cfg.Schedule.BlackcatEnabled:
 		log.Printf("夜猫子已禁用（schedule.blackcat_enabled=false）")
@@ -328,6 +345,12 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	}
 	if !cfg.Schedule.LivenessEnabled {
 		log.Printf("定时测活已禁用（schedule.liveness_enabled=false）")
+	}
+	switch {
+	case !cfg.Schedule.SessionHeartbeatEnabled:
+		log.Printf("桌面端会话心跳已禁用（schedule.session_heartbeat_enabled=false）")
+	case cfg.SessionHeartbeatInterval > 0:
+		log.Printf("桌面端会话心跳：每 %s（遵循上游 next_heartbeat_seconds，登录后自动上报）", cfg.SessionHeartbeatInterval)
 	}
 	switch cfg.Pool.CrossRealm {
 	case livecfg.CrossRealmMerge:
@@ -356,6 +379,8 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		ModelRoutes:          cfg.ModelRoutes,
 		HiddenModels:         livecfg.NormalizeHiddenModels(cfg.Models.Hidden),
 		ChannelBlocked:       livecfg.NormalizeChannelBlocked(cfg.Models.Blocked),
+		VisibleMode:          livecfg.NormalizeVisibleMode(cfg.Models.VisibleMode),
+		VisibleModels:        livecfg.NormalizeVisibleModels(cfg.Models.Visible),
 	})
 	p.SetChannelBlocked(func(target, model string) bool {
 		return live.Load().IsChannelBlocked(target, model)
@@ -458,25 +483,27 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	var cfgMu sync.RWMutex
 
 	pn := panel.New(panel.Config{
-		Providers:   providerManager,
-		Pool:        p,
-		Usage:       rec,
-		Keys:        keys,
-		RequestLog:  requestLog,
-		TaskLog:     taskLog,
-		SystemLog:   systemLog,
-		CreditLog:   creditLog,
-		Upstream:    up,
-		Scheduler:   sch,
-		AuthDir:     cfg.AuthDir,
-		APIKeyHash:  cfg.adminKeyHash(),
-		AgentAPIKey: cfg.AgentAPIKey,
-		RedisMode:   redisMode,
-		StickyCount: sessCount,
-		Version:     appVersion,
-		Changelog:   wb2api.Changelog,
-		Updater:     upd,
-		Live:        live,
+		Providers:    providerManager,
+		Pool:         p,
+		Usage:        rec,
+		Keys:         keys,
+		RequestLog:   requestLog,
+		TaskLog:      taskLog,
+		SystemLog:    systemLog,
+		CreditLog:    creditLog,
+		Upstream:     up,
+		Scheduler:    sch,
+		AuthDir:      cfg.AuthDir,
+		APIKeyHash:   cfg.adminKeyHash(),
+		AgentAPIKey:  cfg.AgentAPIKey,
+		RedisMode:    redisMode,
+		StickyCount:  sessCount,
+		StickyCounts: sessCounts,
+		StickyLimit:  sessLimit,
+		Version:      appVersion,
+		Changelog:    wb2api.Changelog,
+		Updater:      upd,
+		Live:         live,
 		// 模型上限探测数据（scripts/probe_max_tokens.py --panel-out 写入）：
 		// 与 state 文件同目录，缺省 data/output_probes.json。
 		ProbeFile:  stateSibling(cfg.StateFile, "output_probes.json"),
@@ -490,7 +517,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		SaveConfig: func(raw []byte) ([]string, error) {
 			cfgMu.Lock()
 			defer cfgMu.Unlock()
-			return saveConfig(raw, cfgPath, live, p, up, sch, logs)
+			return saveConfig(raw, cfgPath, live, p, up, sch, logs, sessRouter)
 		},
 		SaveUpdateChannel: func(channel string) error {
 			cfgMu.Lock()
@@ -505,23 +532,24 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	log.SetOutput(io.MultiWriter(os.Stderr, pn.Logs()))
 
 	h := server.NewHandler(server.Config{
-		Providers:    providerManager,
-		Pool:         p,
-		Upstream:     up,
-		APIKeyHash:   cfg.adminKeyHash(),
-		Keys:         keys,
-		Session:      sessRouter,
-		StickyCount:  sessCount,
-		ProxyName:    proxyReg.ProxyName,
-		RedisMode:    redisMode,
-		SoftCooldown: cfg.SoftRateDur,
-		Panel:        pn,
-		Agent:        pn.AgentHandler(),
-		Live:         live,
-		Usage:        rec,
-		RequestLog:   requestLog,
-		PromptMode:   cfg.Prompt.Mode,
-		PromptText:   cfg.PromptText,
+		Providers:     providerManager,
+		Pool:          p,
+		Upstream:      up,
+		APIKeyHash:    cfg.adminKeyHash(),
+		Keys:          keys,
+		Session:       sessRouter,
+		StickyCount:   sessCount,
+		ProxyName:     proxyReg.ProxyName,
+		RedisMode:     redisMode,
+		SoftCooldown:  cfg.SoftRateDur,
+		Panel:         pn,
+		Agent:         pn.AgentHandler(),
+		Live:          live,
+		Usage:         rec,
+		RequestLog:    requestLog,
+		OnSessionDead: sch.ProbeSessionStatusAsync,
+		PromptMode:    cfg.Prompt.Mode,
+		PromptText:    cfg.PromptText,
 		// 来源记录开关经 livecfg 热生效；此处同时填静态字段，供 Live 为 nil 的
 		// 裸用/测试路径拿到同一缺省值。
 		RecordClientInfo: cfg.Logging.RequestClientInfo,
@@ -558,6 +586,7 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 	go proxyReg.Run(ctx)
 	sch.StartBalanceRefresh(ctx, cfg.BalanceRefreshInterval)
 	sch.StartLiveness(ctx, cfg.LivenessInterval)
+	sch.StartSessionHeartbeat(ctx, cfg.SessionHeartbeatInterval)
 	pn.StartUpdateCheck(ctx)
 	pn.StartAnnouncementCheck(ctx)
 
@@ -834,7 +863,7 @@ var renameConfig = os.Rename
 // saveConfig 面板保存配置：校验 → 落盘 → 热应用 → 返回需重启的字段列表。
 //
 // 热生效范围（设计取舍）：
-//   - api_key / cooldown.soft_rate / features.sanitize_blacklist_fingerprints / pool.cross_realm / panel.update_check / panel.update_channel / panel.announcements / model_routes / models.hidden → livecfg 快照
+//   - api_key / cooldown.soft_rate / features.sanitize_blacklist_fingerprints / pool.cross_realm / panel.update_check / panel.update_channel / panel.announcements / model_routes / models.hidden / models.blocked / models.visible_mode / models.visible → livecfg 快照
 //   - debug → debuglog.Set（调试模式开关，保存即生效）
 //   - features.sanitize_blacklist_fingerprints / upstream.model_optimization → upstream.Client 的 atomic 开关
 //   - pool.* → pool.SetBreaker/SetMaxInFlight/SetMaxRPM/SetMaxTPM/SetSoftRateMax/SetWeights/SetCostExploreInterval/SetPreferExpiring/SetCreditFloor/SetRestrictionWave
@@ -847,7 +876,7 @@ var renameConfig = os.Rename
 // 落盘用"先写 tmp 再 rename"原子替换，且优先保留磁盘上的原始 JSON 结构（只改
 // 面板表单覆盖到的键），避免把用户手写的注释性字段/未知键洗掉——这里直接整体
 // 序列化校验后的配置，未知键在 json.Unmarshal 时已丢失，故先合并原始 map。
-func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up *upstream.Client, sch *scheduler.Scheduler, logs logStores) ([]string, error) {
+func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up *upstream.Client, sch *scheduler.Scheduler, logs logStores, sess ...*session.Router) ([]string, error) {
 	// 1) 解析原始 JSON 为 map（保留用户手写的未知键），再叠加面板提交的键。
 	oldRaw, err := os.ReadFile(path)
 	if err != nil {
@@ -908,12 +937,16 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 		ModelRoutes:          runtimeCfg.ModelRoutes,
 		HiddenModels:         livecfg.NormalizeHiddenModels(runtimeCfg.Models.Hidden),
 		ChannelBlocked:       livecfg.NormalizeChannelBlocked(runtimeCfg.Models.Blocked),
+		VisibleMode:          livecfg.NormalizeVisibleMode(runtimeCfg.Models.VisibleMode),
+		VisibleModels:        livecfg.NormalizeVisibleModels(runtimeCfg.Models.Visible),
 	})
 	// 调试模式热生效：面板「配置 → 服务 → 调试模式」保存即开关（见 internal/debuglog）。
 	debuglog.Set(runtimeCfg.Debug)
 	up.SanitizeFingerprints.Store(runtimeCfg.Features.SanitizeBlacklistFingerprints)
 	up.ModelOptimization.Store(runtimeCfg.Upstream.ModelOptimization)
 	up.SetDeviceTokenFile(runtimeCfg.Upstream.DeviceTokenFile) // 外部设备令牌路径热生效，保存即清缓存重读
+	up.SetDevicePlatform(runtimeCfg.Upstream.DevicePlatform)   // 出站设备画像平台热生效（macos / windows）
+	up.SetDeviceTokenMaxAge(runtimeCfg.DeviceTokenMaxAgeDur)   // 外部设备令牌超期硬作废热生效
 	upstream.SetTLSMimic(runtimeCfg.Upstream.TLSFingerprint)   // TLS 指纹伪装开关（atomic，新建连接起用）
 	p.SetBreaker(runtimeCfg.Pool.BreakerThreshold, runtimeCfg.BreakerCooldownDur, runtimeCfg.BreakerCooldownMaxD)
 	p.SetMaxInFlight(runtimeCfg.Pool.MaxInFlight)
@@ -927,6 +960,9 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 	p.SetSoftRateMax(runtimeCfg.SoftRateMaxDur)
 	p.SetCostExploreInterval(runtimeCfg.CostExploreIntervalDur) // costTier 探索窗口热生效（0 关停）
 	p.SetCreditFloor(runtimeCfg.Pool.CreditFloor)               // 积分保底热生效（0 = 关闭）
+	if len(sess) > 0 && sess[0] != nil {
+		sess[0].SetMaxPerAccount(runtimeCfg.SessionSticky.MaxPerAccount) // 单账号活跃粘性会话上限热生效（0 = 不限）
+	}
 	p.SetRestrictionWave(runtimeCfg.Pool.RestrictionWaveThreshold, runtimeCfg.RestrictionWaveWindowDur, runtimeCfg.RestrictionWavePauseDur)
 	p.SetWeights(runtimeCfg.Pool.IdleWeightPerHour, runtimeCfg.Pool.IdleWeightMax)
 	p.SetPreferExpiring(runtimeCfg.Pool.PreferExpiring)
@@ -940,14 +976,17 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 		!runtimeCfg.Schedule.GrowthEnabled)
 	sch.SetBalanceInterval(runtimeCfg.BalanceRefreshInterval)
 	sch.SetLivenessInterval(runtimeCfg.LivenessInterval)
+	sch.SetSessionHeartbeatInterval(runtimeCfg.SessionHeartbeatInterval)
+	sch.SetCheckinSpread(runtimeCfg.Schedule.CheckinSpread)
 	sch.SetIncludeDisabledInTasks(runtimeCfg.Schedule.IncludeDisabledInTasks)
 	sch.SetKeepaliveRenewBefore(runtimeCfg.KeepaliveRenewBeforeDur)
 	sch.SetTaskPacing(scheduler.TaskPacing{
-		Configured:    true,
-		SlotJitter:    runtimeCfg.TaskSlotJitterDur,
-		KindStagger:   runtimeCfg.TaskKindStaggerDur,
-		AccountDelay:  runtimeCfg.TaskAccountDelayDur,
-		AccountJitter: runtimeCfg.TaskAccountJitterDur,
+		Configured:            true,
+		SlotJitter:            runtimeCfg.TaskSlotJitterDur,
+		KindStagger:           runtimeCfg.TaskKindStaggerDur,
+		AccountDelay:          runtimeCfg.TaskAccountDelayDur,
+		AccountJitter:         runtimeCfg.TaskAccountJitterDur,
+		KeepaliveAccountDelay: runtimeCfg.KeepaliveAccountDelayDur,
 	})
 	logs.apply(runtimeCfg)
 
@@ -1130,13 +1169,13 @@ func mergedJSON(m map[string]any) []byte {
 	return b
 }
 
-// envUpstreamGzip 出站 chat 请求体 gzip 压缩开关：WB2A_UPSTREAM_GZIP=1/true/on 开启（默认关）。
-// 官方内置 CLI 的 RequestBodyGzip 自 5.9.3 起默认开启、上游接受 gzip 请求体；这是灰度验证用的
-// 环境变量开关，不走 config.json（面板无需暴露）。
+// envUpstreamGzip 出站 chat 请求体 gzip 压缩开关：对齐官方 5.13.2 / 5.13.4 内置 CLI 的
+// RequestBodyGzip（两域均为 true、无最小字节阈值），默认开启；显式设 WB2A_UPSTREAM_GZIP=0/false/off/no
+// 可随时关闭回退明文。不走 config.json（面板无需暴露）。
 func envUpstreamGzip() bool {
 	switch strings.ToLower(strings.TrimSpace(os.Getenv("WB2A_UPSTREAM_GZIP"))) {
-	case "1", "true", "on", "yes":
-		return true
+	case "0", "false", "off", "no":
+		return false
 	}
-	return false
+	return true
 }

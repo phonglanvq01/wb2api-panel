@@ -183,7 +183,7 @@ func TestImportCNBranches(t *testing.T) {
 			t.Fatalf("结果不对: %v", resp)
 		}
 		errs, _ := resp["errors"].([]any)
-		if len(errs) != 1 || !strings.Contains(errs[0].(string), "save auth failed") {
+		if len(errs) != 1 || !strings.Contains(errs[0].(string), "保存凭证失败") {
 			t.Fatalf("错误原因不对: %v", resp["errors"])
 		}
 	})
@@ -210,10 +210,10 @@ func TestImportGlobalBranches(t *testing.T) {
 		t.Fatalf("导入结果不对: %v", resp)
 	}
 	text := logs.String()
-	if !strings.Contains(text, "注册激活 uid=u-imp-g 完成") {
+	if !strings.Contains(text, "注册激活 uid=u-imp-g (文件 1 · 对象) 完成") {
 		t.Fatalf("缺少注册激活成功日志: %q", text)
 	}
-	if !strings.Contains(text, "trial uid=u-imp-g 已领") {
+	if !strings.Contains(text, "trial uid=u-imp-g (文件 1 · 对象) 已领") {
 		t.Fatalf("缺少 trial 已领日志: %q", text)
 	}
 	if got := len(up.requestsTo(http.MethodPost, loginGlobalHost, checkinPathCN, "")); got != 1 {
