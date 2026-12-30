@@ -87,9 +87,6 @@ func (m *Manager) StartLoginWithMode(target, proxyID, rawDeviceID, mode string) 
 	if !targets.Valid(target) || targets.WorkBuddy(target) {
 		return LoginView{}, errors.New("未知登录平台")
 	}
-	if m.targetOff(target) {
-		return LoginView{}, ErrQwenWorkDisabled
-	}
 	mode = strings.ToLower(strings.TrimSpace(mode))
 	if strings.HasPrefix(target, "raccoon:") {
 		if mode == "" {

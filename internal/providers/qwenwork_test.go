@@ -604,8 +604,5 @@ func TestQwenWorkTargetDisabled(t *testing.T) {
 	if _, err := manager.Checkin(context.Background(), id); !errors.Is(err, ErrQwenWorkDisabled) {
 		t.Fatalf("Checkin 应被总开关拒绝: %v", err)
 	}
-	if _, err := manager.StartLoginWithMode("qwenwork:global", "", "", ""); !errors.Is(err, ErrQwenWorkDisabled) {
-		t.Fatalf("登录应被总开关拒绝: %v", err)
-	}
 	manager.RunCheckin(context.Background(), true)
 }

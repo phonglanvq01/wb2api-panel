@@ -627,6 +627,11 @@ export const SERVER_EN: Record<string, string> = {
   "国际版账号默认不附带全局外部设备令牌（按号目录中未为该账号单独配置 <uid>.txt，国际版通常无需配置）": "International accounts do not attach the global external device token by default (no per-account <uid>.txt configured in the per-account directory; international accounts usually need none)",
   "国际版账号默认不附带全局外部设备令牌（避免混用国内版令牌；如需单独指定，可使用按号推送、按号目录或账号文件 device_token）": "International accounts do not attach the global external device token by default (to avoid mixing mainland-edition tokens; to specify one, use per-account push, the per-account directory or the account file device_token)",
   "keepalive: 上一轮保活仍在进行中，跳过本次触发": "keepalive: the previous keep-alive round is still running; skipping this trigger",
+  "千问办公已关闭（qwenwork.enabled=false）": "QwenWork is disabled (qwenwork.enabled=false)",
+  "千问办公已关闭（qwenwork.enabled=false）：不派发 qwenwork:* 请求，后台任务跳过千问办公账号": "QwenWork is disabled (qwenwork.enabled=false): no qwenwork:* requests are dispatched; background tasks skip QwenWork accounts",
+  "千问办公 输入超过模型上下文窗口，请缩短对话或附件后重试": "QwenWork input exceeds the model context window; shorten the conversation or attachments and retry",
+  "每月积分": "Monthly credits",
+  "长期积分": "Long-term credits",
 }
 
 export const SERVER_TEMPLATES: [string, string][] = [
