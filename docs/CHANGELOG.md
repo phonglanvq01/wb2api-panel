@@ -8,6 +8,22 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.17.0-beta.2] - 2026-12-30
+
+Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.1`. Adds the QwenWork (千问办公) CN and international providers as experimental channels; no configuration changes are needed after upgrading.
+
+### Added
+
+- Experimental providers `qwenwork:cn` (QwenWork CN) and `qwenwork:global` (QwenWork international): device PKCE login, token refresh, COSY-signed model catalog and chat, and quota snapshots, managed in the account pool like the other platforms.
+  - International accounts follow the 2.1.0 desktop client: device authorization, OpenAPI client headers, the `state` query on the login link, account context and refresh (carrying the account route's real egress IP — a bound proxy's exit IP is probed on demand through that proxy), a COSY 1.1.75 identity payload with the account's data-sharing policy and organization tags, normalized `Cosy-MachineHostname`, and UMID machine identity (`MachineToken` / `MachineType` / `MachineCode`) generated on Linux through the same official helper as Qoder (environment 0 for CN, 4 for international; imported identities pass through and an unavailable helper keeps the old credential).
+  - Enterprise accounts read quota from `/api/v2/quota/usage` with daily/monthly/other/add-on/organization breakdowns and show the enterprise quota reset time; personal accounts keep the account-context quota.
+  - Device token polling retries transient 502/503/504 up to three times per poll (honouring `retry-after` and the device-flow state headers) and reads the token and binding fields from the response root first.
+- Account import accepts QwenWork device tokens and credential JSON (including the official plugin's camelCase fields and `rt|user|machine` packed refresh tokens); the panel lists QwenWork in "Add account", product/region filters, quota cards and the English/Chinese dictionaries.
+
+### Changed
+
+- Proxy pools can probe a proxy's exit IP on demand (single-flight per proxy with a short failure backoff) and persist the result, so login-state parameters use the actual egress IP even before the periodic health check has run.
+
 ## [1.17.0-beta.1] - 2026-12-30
 
 Prerelease beta (English UI fork), backwards-compatible with `1.16.2` and earlier `1.16.2-beta.*`. This release merges upstream `v1.16.2` (`4e88870`) while keeping this fork's English UI, SHA-256 hashed admin `api_key`, separate `agent_api_key` / `/agent/*` API and the WorkBuddy logo.
