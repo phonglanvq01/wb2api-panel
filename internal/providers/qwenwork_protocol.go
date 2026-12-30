@@ -190,7 +190,7 @@ func qwenworkNormalizeMessages(ed qwenworkEdition, body map[string]any) ([]any, 
 					}
 				}
 				if url == "" || qwenworkIsControl(url) ||
-					!(strings.HasPrefix(url, "data:image/") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://")) {
+					!strings.HasPrefix(url, "data:image/") && !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
 					return nil, &Error{Status: 400, Code: "invalid_request", Message: "千问办公 只接受图片 data URL 或 HTTP 图片地址"}
 				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": image["image_url"]})
@@ -451,7 +451,7 @@ func qwenworkRecordID(ed qwenworkEdition, key string, messages, tools []any, lim
 		h.Write([]byte(compactJSON(tools)))
 	}
 	h.Write([]byte{0})
-	h.Write([]byte(fmt.Sprintf("mt=%d", limit)))
+	_, _ = fmt.Fprintf(h, "mt=%d", limit)
 	return hex.EncodeToString(h.Sum(nil))[:16]
 }
 
