@@ -390,7 +390,7 @@ export function LiveRouting() {
                     <Table.ScrollContainer className="max-h-72 overflow-y-auto">
                       <Table.Content aria-label="在途请求" className="min-w-[820px]">
                         <Table.Header className="sticky top-0 z-10 bg-surface">
-                          <Table.Column>已用</Table.Column>
+                          <Table.Column isRowHeader>已用</Table.Column>
                           <Table.Column>客户端</Table.Column>
                           <Table.Column>模型</Table.Column>
                           <Table.Column>账号</Table.Column>
@@ -442,7 +442,7 @@ export function LiveRouting() {
                   <Table.ScrollContainer className="max-h-80 overflow-y-auto">
                     <Table.Content aria-label="最近请求" className="min-w-[960px]">
                       <Table.Header className="sticky top-0 z-10 bg-surface">
-                        <Table.Column>时间</Table.Column>
+                        <Table.Column isRowHeader>时间</Table.Column>
                         <Table.Column>模型</Table.Column>
                         <Table.Column>账号</Table.Column>
                         <Table.Column>密钥</Table.Column>
