@@ -15,6 +15,20 @@ function fmtTime(iso?: string | null): string | null {
   return ms == null ? null : fmtLocalDateTime(ms)
 }
 
+function walletLifecycleLabel(v?: string): string {
+  if (v === 'active') return '生效中'
+  if (v === 'upcoming') return '即将生效'
+  if (v === 'expired') return '已过期'
+  return ''
+}
+
+function walletPeriodLabel(v?: string): string {
+  if (v === 'daily_credits') return '每日'
+  if (v === 'monthly_credits') return '每月'
+  if (v === 'longterm_credits') return '长期'
+  return ''
+}
+
 export function ProviderQuota({ account }: { account: ProviderAccount }) {
   const quota = useProviderQuota(account)
   return <ProviderQuotaDetails account={account} quota={quota} />
@@ -57,8 +71,10 @@ export function ProviderQuotaDetails({ account, quota }: { account: ProviderAcco
             const endsAt = fmtTime(p.ends_at)
             const pkgExpiresAt = fmtTime(p.expires_at)
             const pkgRefreshAt = fmtTime(p.refresh_at)
+            const walletLabels = [walletLifecycleLabel(p.lifecycle), walletPeriodLabel(p.period_type)].filter(Boolean)
             return <li key={i} className="border-t border-separator pt-2 text-xs">
               <p className="font-medium">{p.name || `额度包 ${i + 1}`}{p.hidden ? '（上游隐藏包）' : ''}</p>
+              {!!walletLabels.length && <p className="text-xs text-muted">{walletLabels.join(' · ')}</p>}
               {balanceOnly
                 ? <p>余额 {quotaAmount(p.total, p.unit)}</p>
                 : <p>总额 {p.unlimited ? '不限量' : quotaAmount(p.total, p.unit)} · 已用 {quotaAmount(p.used, p.unit)}</p>}

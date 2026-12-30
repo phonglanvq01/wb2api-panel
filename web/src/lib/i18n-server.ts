@@ -219,6 +219,7 @@ export const SERVER_EN: Record<string, string> = {
   "Trae 额度包列表格式无效": "Invalid Trae quota package list format",
   "WorkBuddy资料库介绍": "WorkBuddy library introduction",
   "messages 格式错误：": "Invalid messages format: ",
+  "今日没有可领取的每日免费积分": "No daily free credits to claim today",
   "优先级必须在 0～99 之间": "Priority must be between 0 and 99",
   "候选模型名缺少原生模型 ID": "Candidate model name is missing the native model ID",
   "可选账号的目录不包含这个模型": "No selectable account's catalog contains this model",

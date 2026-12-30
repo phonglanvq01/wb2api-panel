@@ -44,6 +44,9 @@ func (h *Handler) RunProviderLiveness(ctx context.Context, between func(context.
 		if a.Disabled || a.Paused || a.LivenessModel == "" || a.CoolUntil.IsZero() || a.InFlight > 0 {
 			continue
 		}
+		if !h.loadLive().QwenWorkEnabled && slices.ContainsFunc(a.Targets, targets.QwenWork) {
+			continue
+		}
 		if !first && between != nil && !between(ctx) {
 			return
 		}
@@ -70,6 +73,9 @@ func (h *Handler) testProviderAccount(ctx context.Context, id, model string, sch
 	}
 	if !slices.Contains(accounts[index].Targets, target) {
 		return out, fmt.Errorf("账号没有开通 %s 通道", target)
+	}
+	if !h.loadLive().QwenWorkEnabled && targets.QwenWork(target) {
+		return out, providers.ErrQwenWorkDisabled
 	}
 	if _, hidden := h.loadLive().HiddenModels[targets.Public(target, native)]; hidden {
 		return out, fmt.Errorf("模型已被网关隐藏")

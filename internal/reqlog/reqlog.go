@@ -13,6 +13,7 @@ package reqlog
 import (
 	"crypto/rand"
 	"fmt"
+	"sort"
 	"strings"
 	"sync"
 	"time"
@@ -88,6 +89,9 @@ type Event struct {
 	Credit           float64 `json:"credit,omitempty"`
 	HasCredit        bool    `json:"credit_known"`
 	CreditUnit       string  `json:"credit_unit,omitempty"`
+	// CreditAmend 标记稍后补记积分的修正记录（如千问办公按轮账单延迟结算）；
+	// 读取归档时按 RequestID 合并回原记录，不单独展示。
+	CreditAmend bool `json:"credit_amend,omitempty"`
 	// CacheHitTokens / CacheMissTokens 上游前缀缓存命中/未命中 token（issue #92）。
 	// 上游未回该维度时两者皆零值省略；hit=0 + miss>0 即整段未命中。
 	CacheHitTokens  int64  `json:"cache_hit_tokens,omitempty"`
@@ -142,6 +146,34 @@ type Recorder struct {
 	durationSum int64
 	recent      []Event
 	archive     *logarchive.Store
+	// amend 暂存早于 Record 到达的积分补记（请求还没写入时先记下，写入时直接合并）。
+	amend map[string]pendingCredit
+	// active 在途请求的实时视图（请求 ID → 当前状态），供「实时路由」页展示。
+	// Begin 时创建、Record 时删除；与 inFlight 计数同步维护。
+	active map[string]*ActiveRequest
+}
+
+// ActiveRequest 一条在途请求的实时轮廓：客户端入口、模型、当前落点账号与已用时间。
+// 只在内存中，供面板「实时路由」页轮询；请求结束即删除。
+type ActiveRequest struct {
+	RequestID string    `json:"request_id"`
+	Path      string    `json:"path"`
+	Model     string    `json:"model,omitempty"`
+	Target    string    `json:"target,omitempty"`
+	Account   string    `json:"account,omitempty"`
+	AccountID string    `json:"account_id,omitempty"`
+	Proxy     string    `json:"proxy,omitempty"`
+	APIKey    string    `json:"api_key,omitempty"`
+	ClientIP  string    `json:"client_ip,omitempty"`
+	UserAgent string    `json:"user_agent,omitempty"`
+	Stream    bool      `json:"stream,omitempty"`
+	StartedAt time.Time `json:"started_at"`
+	UpdatedAt time.Time `json:"updated_at"`
+}
+
+type pendingCredit struct {
+	credit float64
+	unit   string
 }
 
 // New 创建记录器；Dir 为空或 Enabled=false 时只启用内存指标。
@@ -165,6 +197,55 @@ func (r *Recorder) Begin() {
 	r.mu.Unlock()
 }
 
+// BeginRequest 登记一条在途请求的实时轮廓（requestID 为空时只计数）。
+func (r *Recorder) BeginRequest(req ActiveRequest) {
+	if r == nil {
+		return
+	}
+	now := time.Now()
+	if req.StartedAt.IsZero() {
+		req.StartedAt = now
+	}
+	req.UpdatedAt = now
+	r.mu.Lock()
+	if r.active == nil {
+		r.active = map[string]*ActiveRequest{}
+	}
+	if req.RequestID != "" {
+		cp := req
+		r.active[req.RequestID] = &cp
+	}
+	r.mu.Unlock()
+}
+
+// UpdateRequest 更新在途请求的落点信息（模型、账号、代理、密钥等）。
+func (r *Recorder) UpdateRequest(requestID string, update func(*ActiveRequest)) {
+	if r == nil || requestID == "" || update == nil {
+		return
+	}
+	r.mu.Lock()
+	if req := r.active[requestID]; req != nil {
+		update(req)
+		req.UpdatedAt = time.Now()
+	}
+	r.mu.Unlock()
+}
+
+// ActiveRequests 返回当前在途请求（按开始时间升序）。请求结束时由 Record 移除。
+func (r *Recorder) ActiveRequests() []ActiveRequest {
+	if r == nil {
+		return nil
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	out := make([]ActiveRequest, 0, len(r.active))
+	for _, req := range r.active {
+		out = append(out, *req)
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].StartedAt.Before(out[j].StartedAt) })
+	return out
+}
+
 // Record 记录一个请求完成事件并写入归档队列。
 func (r *Recorder) Record(e Event) {
 	if r == nil {
@@ -182,6 +263,18 @@ func (r *Recorder) Record(e Event) {
 		}
 	}
 	r.mu.Lock()
+	if e.RequestID != "" {
+		delete(r.active, e.RequestID)
+	}
+	if p, ok := r.amend[e.RequestID]; ok && e.RequestID != "" {
+		delete(r.amend, e.RequestID)
+		if !e.HasCredit {
+			e.Credit, e.HasCredit = p.credit, true
+			if p.unit != "" {
+				e.CreditUnit = p.unit
+			}
+		}
+	}
 	if r.inFlight > 0 {
 		r.inFlight--
 	}
@@ -199,6 +292,47 @@ func (r *Recorder) Record(e Event) {
 	}
 	r.mu.Unlock()
 	r.archive.Append(e.Time, e)
+}
+
+// AmendCredit 为已完成但当时未确认积分的请求补记稍后结算的积分（如千问办公按轮账单延迟入账）。
+// 内存里原地更新最近记录；归档追加一条修正记录，读取时按请求 ID 合并。原记录还没写入时先暂存，
+// 等 Record 落该请求时直接合并。
+func (r *Recorder) AmendCredit(requestID string, credit float64, unit string) {
+	if r == nil || requestID == "" {
+		return
+	}
+	credit = usage.NormalizeCredit(credit)
+	var amend *Event
+	r.mu.Lock()
+	found := false
+	for i := range r.recent {
+		if r.recent[i].RequestID != requestID {
+			continue
+		}
+		found = true
+		e := &r.recent[i]
+		if e.HasCredit {
+			break
+		}
+		e.Credit, e.HasCredit = credit, true
+		if unit != "" {
+			e.CreditUnit = unit
+		}
+		cp := *e
+		amend = &cp
+		break
+	}
+	if !found {
+		if r.amend == nil {
+			r.amend = map[string]pendingCredit{}
+		}
+		r.amend[requestID] = pendingCredit{credit: credit, unit: unit}
+	}
+	r.mu.Unlock()
+	if amend != nil {
+		amend.CreditAmend = true
+		r.archive.Append(amend.Time, amend)
+	}
 }
 
 // Snapshot 返回进程内指标和归档状态。
@@ -237,15 +371,46 @@ func (r *Recorder) ReadArchive(limit int, filter Filter) ([]Event, error) {
 	if limit > defaultReadMax {
 		limit = defaultReadMax
 	}
+	// 多读一倍条数：积分修正记录与原记录成对出现，合并后仍能凑满 limit 条。
 	rows, _, err := logarchive.Read(r.archive, logarchive.Query[Event]{
-		Limit: limit, From: filter.From, To: filter.To,
+		Limit: limit * 2, From: filter.From, To: filter.To,
 		Time: func(e Event) time.Time { return e.Time },
 		Keep: filter.match,
 	})
-	for i := range rows {
-		rows[i].Credit = usage.NormalizeCredit(rows[i].Credit)
+	if err != nil {
+		return nil, err
 	}
-	return rows, err
+	amends := map[string]Event{}
+	for _, e := range rows {
+		if !e.CreditAmend || e.RequestID == "" {
+			continue
+		}
+		if cur, ok := amends[e.RequestID]; !ok || e.HasCredit && !cur.HasCredit {
+			amends[e.RequestID] = e
+		}
+	}
+	merged := make([]Event, 0, len(rows))
+	for _, e := range rows {
+		if e.CreditAmend {
+			continue
+		}
+		if !e.HasCredit {
+			if a, ok := amends[e.RequestID]; ok && a.HasCredit {
+				e.Credit, e.HasCredit = a.Credit, true
+				if a.CreditUnit != "" {
+					e.CreditUnit = a.CreditUnit
+				}
+			}
+		}
+		merged = append(merged, e)
+	}
+	if len(merged) > limit {
+		merged = merged[:limit]
+	}
+	for i := range merged {
+		merged[i].Credit = usage.NormalizeCredit(merged[i].Credit)
+	}
+	return merged, nil
 }
 
 // ArchiveStats 归档的存储状态（不带内存指标，面板「日志留存」用）。

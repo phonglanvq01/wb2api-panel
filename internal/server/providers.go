@@ -23,6 +23,9 @@ import (
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 )
 
+// lateCreditWait 响应结束后等待上游按轮账单结算的最长时间。
+const lateCreditWait = 30 * time.Second
+
 func (h *Handler) targetModel(ctx context.Context, model string) (string, string, string) {
 	if target, native, explicit := targets.ParseFold(model); explicit {
 		return targets.Public(target, native), target, native
@@ -78,6 +81,7 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 			tr.stat = st
 		}
 		st.clientIP, st.userAgent = tr.clientIP, tr.userAgent
+		h.syncActiveTrace(tr)
 	}
 	if exec != nil && exec.holdStat {
 		defer func() { exec.lastStat = st }()
@@ -85,6 +89,12 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 		defer st.done()
 	}
 	live := h.loadLive()
+	if !live.QwenWorkEnabled && targets.QwenWork(target) {
+		writeOpenAIError(w, 400, "provider_disabled", "千问办公已关闭（qwenwork.enabled=false）")
+		st.status = 400
+		st.outcome = reqlog.OutcomeHTTPError
+		return
+	}
 	if _, hidden := live.HiddenModels[targets.Public(target, model)]; hidden {
 		writeOpenAIError(w, 400, "model_unavailable", "模型已被网关隐藏")
 		st.status = 400
@@ -172,7 +182,11 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	if tr := requestTraceFrom(r); tr != nil {
 		requestID = tr.id
 	}
-	result, err := h.cfg.Providers.Execute(ctx, providers.Request{RequestID: requestID, SlotWait: slotWait, Target: target, Model: model, KeyID: usageKey, Session: session.ExtractKey(body), TestAccountID: livenessFrom(r.Context()), Body: body, MaxRotate: maxRotate, Allow: func(t string, groups []string) bool {
+	sessKey, turnKey := providerTurnKey(body)
+	if livenessFrom(r.Context()) != "" {
+		turnKey = ""
+	}
+	result, err := h.cfg.Providers.Execute(ctx, providers.Request{RequestID: requestID, SlotWait: slotWait, Target: target, Model: model, KeyID: usageKey, Session: sessKey, TurnKey: turnKey, TestAccountID: livenessFrom(r.Context()), Body: body, MaxRotate: maxRotate, Allow: func(t string, groups []string) bool {
 		return h.targetModelAllowed(ctx, t, model, groups, true)
 	}}, func(frame map[string]any) error {
 		if usage, ok := frame["usage"].(map[string]any); ok {
@@ -224,6 +238,9 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	if exec != nil && (started || result.Started || result.Dispatched || result.LedgerPending) {
 		exec.noFallback = true
 	}
+	if result.LateCredit != nil {
+		h.settleLateCredit(requestID, st.target, st.model, result)
+	}
 	st.uid = result.AccountID
 	st.nick = result.AccountName
 	st.proxy = result.ProxyName
@@ -233,6 +250,7 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	st.totalTokens = result.PromptTokens + result.CompletionTokens
 	st.tokensKnown = result.TokensKnown
 	st.credit, st.hasCredit, st.creditUnit = result.Charge, result.ChargeKnown, result.Unit
+	h.syncActiveTrace(requestTraceFrom(r))
 	if result.TokensKnown {
 		st.toks = int(result.CompletionTokens)
 		if p.key != nil {
@@ -326,6 +344,41 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	}
 	st.status = 200
 	st.outcome = reqlog.OutcomeSuccess
+}
+
+// providerTurnKey 取平台请求的会话键与对话轮键（同一次 AnalyzeRequest 解码）：
+// 轮键来自最后一条 user 消息（工具循环各轮恒定、新提问即变），会话键存在时并入轮键，
+// 防止不同会话同文本同轮互撞。适配器据此派生稳定的回合编号（对齐官方客户端一次提问一个 turnId）。
+func providerTurnKey(body []byte) (sessKey, turnKey string) {
+	analysis := session.AnalyzeRequest(body)
+	turnKey = analysis.Turn.Key
+	if turnKey != "" && analysis.Key != "" {
+		turnKey = analysis.Key + "\x00" + turnKey
+	}
+	return analysis.Key, turnKey
+}
+
+// settleLateCredit 响应结束后在后台等待上游按轮账单结算（千问办公实测流结束后约 2 秒才入账），
+// 结算后把积分补记到请求记录与用量账本；时限内未结算则放弃，保持「未知」。
+func (h *Handler) settleLateCredit(requestID, target, model string, result providers.Result) {
+	if h.cfg.RequestLog == nil && h.cfg.Providers == nil {
+		return
+	}
+	poll := result.LateCredit
+	go func() {
+		ctx, cancel := context.WithTimeout(context.Background(), lateCreditWait)
+		defer cancel()
+		credit, ok := poll(ctx)
+		if !ok || credit <= 0 {
+			return
+		}
+		if h.cfg.RequestLog != nil {
+			h.cfg.RequestLog.AmendCredit(requestID, credit, "credits")
+		}
+		if h.cfg.Providers != nil {
+			h.cfg.Providers.AddLateCredit(target, result.AccountID, model, credit)
+		}
+	}()
 }
 
 // providerFrameHasPayload 判断剥离 usage 和（流式）finish_reason 后，帧是否仍含可交付内容，

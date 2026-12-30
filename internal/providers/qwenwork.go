@@ -96,20 +96,62 @@ const (
 	qwenworkRefreshTarget  = "c"
 	qwenworkModelListLimit = 2048
 	qwenworkPolicyTTL      = 10 * time.Minute
+
+	// 国际站点（qwenwork.ai）的 Web-parity 接口：按轮账单与每日免费积分领取。
+	// 钱包明细走网关的 account.getUserWallets（/api/v1/adapter/user/wallets），不请求站点 /user/v2/*。
+	qwenworkSiteOrigin       = "https://qwenwork.ai"
+	qwenworkSiteBillingPath  = "/user/billings/sessions"
+	qwenworkDailyClaimPath   = "/api/v1/adapter/user/daily-credit-notice/claim"
+	qwenworkBillingRetryWait = 300 * time.Millisecond
 )
 
 // QwenWork 千问办公国内版适配器：固定网关、设备 PKCE 登录、COSY 签名对话与钱包额度。
 type QwenWork struct {
 	HTTP *http.Client
 	Base string
+	// Site 覆盖国际站点（qwenwork.ai）根地址，仅测试或自定义线路使用；空用默认站点。
+	Site string
 	// ProxyExit 返回账号当前线路的出口 IP（代理或默认线路；缓存缺失时经同一线路即时探测）。
 	ProxyExit func(ctx context.Context, proxyID string) string
 
 	maasMu sync.Mutex
 	maas   map[string]*qwenworkMaasSession
 
+	// turnCreditMu 保护 turnCredits：按回合编号记录已计入的按轮累计积分，供同轮多次调用取增量。
+	turnCreditMu sync.Mutex
+	turnCredits  map[string]qwenworkTurnCreditEntry
+
 	policyMu sync.Mutex
 	policies map[string]qwenworkPolicyCache
+}
+
+// site 返回国际站点根地址（钱包明细、按轮账单等 Web-parity 接口所在站点）。
+func (q *QwenWork) site() string {
+	if q.Site != "" {
+		return q.Site
+	}
+	return qwenworkSiteOrigin
+}
+
+// qwenworkSitePlatform 站点接口 User-Agent 里的平台名（官方客户端写法 Windows/macOS/Linux）。
+func qwenworkSitePlatform() string {
+	switch goruntime.GOOS {
+	case "windows":
+		return "Windows"
+	case "darwin":
+		return "macOS"
+	default:
+		return "Linux"
+	}
+}
+
+// qwenworkSiteHeaders 国际站点 Web-parity 接口的客户端头：桌面 X-QwenWork-* + Bearer + 站点要求的来源头。
+func qwenworkSiteHeaders(token string) http.Header {
+	h := qwenworkDesktopHeaders(token)
+	h.Set("User-Agent", "QwenWork/"+qwenworkIntl.ClientVersion+" ("+qwenworkSitePlatform()+"; "+qwenworkDesktopArch()+")")
+	h.Set("x-client-source", "desktop")
+	h.Set("x-mule-language", "en-US")
+	return h
 }
 
 // qwenworkPolicyCache 缓存国际账号的数据共享模式与组织标签，避免每个 COSY 请求都读 account-context。
@@ -940,7 +982,7 @@ func (q *QwenWork) Chat(ctx context.Context, target string, c Credential, model 
 	if err != nil {
 		return err
 	}
-	payload, thinking, err := qwenworkBuildPayload(ed, body, model, c, session)
+	payload, thinking, err := qwenworkBuildPayload(ed, body, model, c, session, turnKeyFromContext(ctx))
 	if err != nil {
 		return err
 	}
@@ -1136,6 +1178,13 @@ func (q *QwenWork) Quota(ctx context.Context, target string, c Credential) (Quot
 					out.Packages = append(out.Packages, QuotaPackage{Name: bucket.label, Unit: "credits", Total: &b})
 				}
 			}
+		}
+	}
+	if ed.Intl && !c.IsBiz {
+		// 国际个人账号：按官方 account.getUserWallets 读网关钱包批次与分池余额，失败不影响主额度。
+		// 不再请求 qwenwork.ai 站点的 Web 接口（/user/v2/*），避免触发上游风控锁号。
+		if packages, ok := q.qwenworkIntlWallets(ctx, target, ed, c); ok && len(packages) > 0 {
+			out.Packages = packages
 		}
 	}
 	return out, nil

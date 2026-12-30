@@ -45,10 +45,16 @@ func TestRequestBilling(t *testing.T) {
 		{"NaN", "qoder:cn", []map[string]any{{"credits": math.NaN(), "billable": true}}, 0, false, true},
 		{"billable类型错误", "qoder:cn", []map[string]any{{"credits": 1.0, "billable": "false"}}, 0, false, true},
 		{"Code不猜测费用", "traecode:cn", []map[string]any{{"credit": 1.0, "credits": 1.0, "billable": true}}, 0, false, false},
+		{"千问办公单次扣费", "qwenwork:global", []map[string]any{{"credits": 1.25}}, 1.25, true, false},
+		{"千问办公零扣费", "qwenwork:global", []map[string]any{{"credits": 0.0}}, 0, true, false},
+		{"千问办公负数", "qwenwork:global", []map[string]any{{"credits": -1.0}}, 0, false, true},
+		{"千问办公字符串", "qwenwork:global", []map[string]any{{"credits": "0.1"}}, 0, false, true},
+		{"千问办公无credits", "qwenwork:global", []map[string]any{{"prompt_tokens": 1.0}}, 0, false, false},
 	} {
 		t.Run(tc.name, func(t *testing.T) {
 			path := filepath.Join(t.TempDir(), "providers.json")
 			m, f := testManager(t, path)
+			m.adapters["qwenwork"] = f
 			id := importFake(t, m, tc.target, "fixture")
 			ledgerPath := filepath.Join(t.TempDir(), "usage.json")
 			ledger := usage.New(ledgerPath)

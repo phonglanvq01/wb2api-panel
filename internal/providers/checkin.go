@@ -70,9 +70,9 @@ type checkinFlight struct {
 	err           error
 }
 
-// SupportsCheckin 判断平台账号的目标集合是否支持签到（当前仅 Trae 国内版开放官方桌面端每日签到接口）。
+// SupportsCheckin 判断平台账号的目标集合是否支持签到（Trae 国内版官方桌面端每日签到、千问办公国际版每日免费积分领取）。
 func SupportsCheckin(targets []string) bool {
-	return slices.Contains(targets, "traework:cn") || slices.Contains(targets, "traecode:cn")
+	return slices.Contains(targets, "traework:cn") || slices.Contains(targets, "traecode:cn") || slices.Contains(targets, "qwenwork:global")
 }
 
 func checkinTarget(targets []string) string {
@@ -81,6 +81,9 @@ func checkinTarget(targets []string) string {
 	}
 	if slices.Contains(targets, "traework:cn") {
 		return "traework:cn"
+	}
+	if slices.Contains(targets, "qwenwork:global") {
+		return "qwenwork:global"
 	}
 	return ""
 }
@@ -314,6 +317,10 @@ func (m *Manager) checkinAccount(ctx context.Context, id string, skipDoneToday b
 			m.mu.Unlock()
 			return CheckinStatus{}, false, ErrCheckinUnsupported
 		}
+		if m.targetOff(target) {
+			m.mu.Unlock()
+			return CheckinStatus{}, false, ErrQwenWorkDisabled
+		}
 		today := checkinDay(checkinNow())
 		if skipDoneToday && account.LastCheckin != nil && account.LastCheckin.Day == today {
 			switch account.LastCheckin.Status {
@@ -513,6 +520,9 @@ func (m *Manager) RunCheckin(ctx context.Context, includeDisabled bool) {
 	var list []candidate
 	for _, a := range m.data.Accounts {
 		if !SupportsCheckin(a.Targets) {
+			continue
+		}
+		if target := checkinTarget(a.Targets); m.targetOff(target) {
 			continue
 		}
 		rt := m.running[a.ID]

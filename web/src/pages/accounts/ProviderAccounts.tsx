@@ -88,11 +88,11 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
     setCheckingInAll(true)
     try {
       const r = await post<BatchResp>('providers/batch', { ids: checkinIds, action: 'checkin' })
-      const { title, lines } = batchSummary('Trae 签到', r, nameOf)
+      const { title, lines } = batchSummary('签到', r, nameOf)
       if (lines.length === 0) toast.success(title)
       else toast.warning(title, { description: lines.map((l) => <div key={l}>{l}</div>), timeout: 8000 })
     } catch (e) {
-      toastError(e, 'Trae 签到失败：')
+      toastError(e, '签到失败：')
     } finally {
       setCheckingInAll(false)
       void qc.invalidateQueries({ queryKey: qk.providers })
@@ -119,7 +119,7 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
   }
   return <>
     {accounts.length > 0 && <Panel title="Trae / Qoder / 商汤小浣熊 / 千问办公 账号" actions={<>
-      {checkinIds.length > 0 && <BusyButton size="sm" variant="secondary" busy={checkingInAll} onPress={() => void checkinAll()}>Trae 一键签到</BusyButton>}
+      {checkinIds.length > 0 && <BusyButton size="sm" variant="secondary" busy={checkingInAll} onPress={() => void checkinAll()}>一键签到</BusyButton>}
       <Button size="sm" variant="ghost" onPress={togglePageSelection}>
         {allSelected ? '取消全选' : allPageSelected ? '取消本页' : paged.totalPages > 1 ? '全选本页' : '全选'}
       </Button>
@@ -234,13 +234,13 @@ function AccountForm({ account, onClose, onSaved }: { account: ProviderAccount; 
   const [livenessModel, setLivenessModel] = useState(account.liveness_model ?? '')
   const [checkinDeviceID, setCheckinDeviceID] = useState(account.checkin_device_id ?? '')
   const [busy, setBusy] = useState(false)
-  const canCheckin = supportsProviderCheckin(account.targets)
-  const save = async () => { setBusy(true); try { await post(`providers/accounts/${account.account_id}`, { name, groups: selected, priority, disabled, paused, blocked_models: blockedModels, auto_blocked_models: autoBlockedModels, liveness_model: livenessModel.trim(), checkin_device_id: canCheckin ? normalizeTraeDeviceIdInput(checkinDeviceID).trim() : '', proxy_id: proxyID }); onSaved(); onClose() } catch (e) { toastError(e) } finally { setBusy(false) } }
+  const traeCheckin = account.targets.some((t) => t === 'traework:cn' || t === 'traecode:cn')
+  const save = async () => { setBusy(true); try { await post(`providers/accounts/${account.account_id}`, { name, groups: selected, priority, disabled, paused, blocked_models: blockedModels, auto_blocked_models: autoBlockedModels, liveness_model: livenessModel.trim(), checkin_device_id: traeCheckin ? normalizeTraeDeviceIdInput(checkinDeviceID).trim() : '', proxy_id: proxyID }); onSaved(); onClose() } catch (e) { toastError(e) } finally { setBusy(false) } }
   return <><Modal.Body className="flex flex-col gap-4">
     <TextField value={name} onChange={setName}><Label>名称</Label><Input /></TextField>
     <PriorityField value={priority} onChange={setPriority} />
     <TargetSelect label="出站代理" value={proxyID || 'default'} onChange={(v) => setProxyID(v === 'default' ? '' : v)} targets={[{ id: 'default', name: '默认线路' }, ...proxies.map((p) => ({ id: p.id, name: p.name }))]} />
-    {canCheckin && (
+    {traeCheckin && (
       <TextField value={checkinDeviceID} onChange={(v) => setCheckinDeviceID(v.includes('iCubeAuthInfo://icube-dc:') ? normalizeTraeDeviceIdInput(v) : v)}>
         <Label>Trae 签到设备 ID（did）</Label>
         <Input placeholder="官方客户端 15～16 位数字 did；留空使用账号默认设备 ID" />

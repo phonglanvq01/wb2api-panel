@@ -1163,3 +1163,30 @@ func TestProviderP2Regressions(t *testing.T) {
 		}
 	})
 }
+
+func TestProviderTurnKeyDerivation(t *testing.T) {
+	body := []byte(`{"model":"m","messages":[{"role":"system","content":"sys"},{"role":"user","content":"first"},{"role":"assistant","content":"ok"},{"role":"user","content":"second"}]}`)
+	sess, turn := providerTurnKey(body)
+	if sess == "" || turn == "" {
+		t.Fatalf("应派生会话键与轮键: sess=%q turn=%q", sess, turn)
+	}
+	// 同一轮（工具调用续写：历史更长、最后一条 user 不变）轮键不变。
+	sameTurn := []byte(`{"model":"m","messages":[{"role":"system","content":"sys"},{"role":"user","content":"first"},{"role":"assistant","content":"ok"},{"role":"user","content":"second"},{"role":"assistant","content":"working"},{"role":"tool","content":"result"}]}`)
+	_, turn2 := providerTurnKey(sameTurn)
+	if turn2 != turn {
+		t.Fatalf("同一轮工具续写轮键不应变化:\n got %q\nwant %q", turn2, turn)
+	}
+	// 新提问换轮键。
+	nextTurn := []byte(`{"model":"m","messages":[{"role":"system","content":"sys"},{"role":"user","content":"first"},{"role":"assistant","content":"ok"},{"role":"user","content":"second"},{"role":"assistant","content":"done"},{"role":"user","content":"third"}]}`)
+	if _, turn3 := providerTurnKey(nextTurn); turn3 == turn {
+		t.Fatal("新用户提问应换轮键")
+	}
+	// 客户端未给会话 id 时由内容派生会话键，轮键照常可用。
+	derivedSess, derivedTurn := providerTurnKey([]byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`))
+	if !strings.HasPrefix(derivedSess, "d-") || derivedTurn != derivedSess+"\x00u0:hi" {
+		t.Fatalf("派生会话键与轮键异常: sess=%q turn=%q", derivedSess, derivedTurn)
+	}
+	if _, empty := providerTurnKey([]byte(`{"model":"m","messages":[{"role":"assistant","content":"x"}]}`)); empty != "" {
+		t.Fatalf("无 user 消息不应有轮键: %q", empty)
+	}
+}

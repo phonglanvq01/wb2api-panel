@@ -33,8 +33,11 @@ type Binding struct {
 
 type Request struct {
 	Target, Model, KeyID, Session string
-	RequestID                     string
-	SlotWait                      *time.Duration // 从配置取得本地排队预算。
+	// TurnKey 客户端无显式轮次 ID 时按请求体派生的对话轮键（session.ParseTurn）；
+	// 同一用户提问内的多次上游调用（工具循环）共享同一键，供适配器派生稳定的回合编号。
+	TurnKey   string
+	RequestID string
+	SlotWait  *time.Duration // 从配置取得本地排队预算。
 	// TestAccountID 仅供管理员单号测活：固定账号、只试一次、不读写粘性绑定。
 	TestAccountID string
 	Body          []byte
@@ -57,6 +60,28 @@ type Result struct {
 	Started                        bool
 	Dispatched                     bool // 上游已创建会话或入队受理（可能已产生扣费，禁止跨候选重放）。
 	LedgerPending                  bool // 上游完成，账本尚待补写。
+	// LateCredit 响应结束后仍可后台轮询的上游延迟结算积分（如千问办公按轮账单）；无则为 nil。
+	LateCredit func(context.Context) (float64, bool)
+}
+
+// turnKeyCtxKey 把对话轮键放进适配器上下文，供平台适配器派生稳定的回合/请求集编号。
+type turnKeyCtxKey struct{}
+
+func turnKeyFromContext(ctx context.Context) string {
+	key, _ := ctx.Value(turnKeyCtxKey{}).(string)
+	return key
+}
+
+// lateCreditKey 适配器把延迟结算的积分查询登记给执行层，响应结束后由服务端在后台补记。
+type lateCreditKey struct{}
+
+type lateCreditSlot struct {
+	poll func(context.Context) (float64, bool)
+}
+
+func lateCreditFromContext(ctx context.Context) *lateCreditSlot {
+	slot, _ := ctx.Value(lateCreditKey{}).(*lateCreditSlot)
+	return slot
 }
 
 // Catalog 只拉取调用方可见账号的目录，不把其他分组的模型暴露给客户端。
@@ -123,6 +148,25 @@ func (m *Manager) CatalogDetails(ctx context.Context, allow func(string, []strin
 			}
 			if md.MaxOutput > 0 {
 				entry["max_output_tokens"] = md.MaxOutput
+			}
+			if md.Credits != "" {
+				entry["credits"] = md.Credits
+			}
+			if md.SupportsImages {
+				entry["supports_images"] = true
+				entry["modalities"] = map[string][]string{"input": {"text", "image"}}
+			}
+			if md.Description != "" {
+				entry["description"] = md.Description
+			}
+			if md.DescriptionEn != "" {
+				entry["description_en"] = md.DescriptionEn
+			}
+			if md.PromoLabel != "" {
+				entry["promo_label"] = md.PromoLabel
+			}
+			if md.PromoLabelEn != "" {
+				entry["promo_label_en"] = md.PromoLabelEn
 			}
 			if md.SupportsReasoning != nil {
 				entry["supports_reasoning"] = *md.SupportsReasoning
@@ -343,6 +387,9 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 	if m == nil {
 		return result, &Error{Status: 503, Code: "provider_not_configured"}
 	}
+	if m.targetOff(req.Target) {
+		return result, ErrQwenWorkDisabled
+	}
 	if err := validateChat(req.Target, req.Body); err != nil {
 		return result, &Error{Status: 400, Code: "unsupported_content", Message: err.Error()}
 	}
@@ -353,6 +400,7 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 	if probing {
 		req.MaxRotate = 1
 		req.Session = ""
+		req.TurnKey = ""
 	}
 	waitBudget := 30 * time.Second
 	if req.SlotWait != nil {
@@ -597,7 +645,12 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		result.Charge, result.ChargeKnown, result.Unit = 0, false, ""
 		meter := requestMeter{target: req.Target}
 		if err == nil {
-			err = m.adapters[strings.Split(req.Target, ":")[0]].Chat(routed, req.Target, credential, md, req.Body, upstreamSession, func(frame map[string]any) error {
+			late := &lateCreditSlot{}
+			chatCtx := context.WithValue(routed, lateCreditKey{}, late)
+			if req.TurnKey != "" {
+				chatCtx = context.WithValue(chatCtx, turnKeyCtxKey{}, req.TurnKey)
+			}
+			err = m.adapters[strings.Split(req.Target, ":")[0]].Chat(chatCtx, req.Target, credential, md, req.Body, upstreamSession, func(frame map[string]any) error {
 				u := object(frame["usage"])
 				if u != nil {
 					if err := meter.observe(u); err != nil {
@@ -662,6 +715,9 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 			})
 			if err == nil && !finished {
 				err = errors.New("平台对话提前结束，缺少 finish_reason")
+			}
+			if err == nil && !result.ChargeKnown && late.poll != nil {
+				result.LateCredit = late.poll
 			}
 		}
 		routeFailure := upstream.IsRouteError(err)

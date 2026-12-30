@@ -238,6 +238,13 @@ type Config struct {
 		BillingBase string `json:"billing_base"`
 	} `json:"global"`
 
+	QwenWork struct {
+		// Enabled 千问办公总开关。缺省 true；显式 "enabled": false 关闭：网关不再向 qwenwork:* 上游发任何请求——
+		// 对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、
+		// 面板的额度 / 测活 / 签到 / 模型目录 / 登录请求直接返回已关闭。热生效。
+		Enabled bool `json:"enabled"`
+	} `json:"qwenwork"`
+
 	Upstream struct {
 		// TimeoutSeconds 短 RPC（refresh/checkin/balance/FetchModels）总时长上限，默认 120。
 		TimeoutSeconds int `json:"timeout_seconds"`
@@ -463,6 +470,8 @@ func Default() *Config {
 	// Global.Enabled 缺省 true（纯 CN 行为不变：CN 账号恒判 cn，global base 不被使用）；
 	// ChatBase/BillingBase 缺省空（回落内置默认）。
 	c.Global.Enabled = true
+	// QwenWork.Enabled 缺省 true；显式 false 才关闭千问办公（键缺席保留 true）。
+	c.QwenWork.Enabled = true
 	c.Features.SanitizeBlacklistFingerprints = true
 	c.Models.VisibleMode = livecfg.ModelsVisibleAll
 	c.Prompt.Mode = "passthrough" // 缺省 passthrough：透传客户端原始 system（对齐上游；custom 由用户显式选择）

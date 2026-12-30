@@ -8,6 +8,7 @@ export type NavIconId =
   | 'proxies'
   | 'usage'
   | 'requests'
+  | 'live'
   | 'packages'
   | 'credits'
   | 'taskscenter'
@@ -47,6 +48,7 @@ export const NAV_GROUPS: readonly NavGroup[] = [
     items: [
       { to: '/usage', label: '用量', icon: 'usage', group: '观测统计', keywords: ['usage', 'tokens', '统计', '图表'] },
       { to: '/requests', label: '请求记录', icon: 'requests', group: '观测统计', keywords: ['requests', 'history', '缓存', '明细'] },
+      { to: '/live', label: '实时路由', icon: 'live', group: '观测统计', keywords: ['live', 'routing', 'inflight', '路由', '实时', '在途'] },
       { to: '/packages', label: '积分构成', icon: 'packages', group: '观测统计', keywords: ['packages', 'quota', '到期', '额度'] },
       { to: '/credits', label: '积分获取', icon: 'credits', group: '观测统计', keywords: ['credits', 'earning', '签到', '流水'] },
     ],

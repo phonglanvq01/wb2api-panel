@@ -960,3 +960,85 @@ func TestPanelUsageSavePropagatesDiskError(t *testing.T) {
 		t.Fatal(err)
 	}
 }
+
+// 实时路由接口：无记录器时返回空骨架；有在途请求、最近完成与冷却账号时按窗口聚合。
+func TestPanelLiveRouting(t *testing.T) {
+	t.Run("无记录器返回空骨架", func(t *testing.T) {
+		p, _ := newPanelFor(t, Config{})
+		rec := get(p, http.MethodGet, "/panel/api/live")
+		autoWantCode(t, rec, http.StatusOK)
+		body := autoDecode(t, rec)
+		if body["window_s"] != float64(60) || body["as_of"] == nil {
+			t.Fatalf("默认窗口异常: %v", body)
+		}
+		if in, _ := body["in_flight"].([]any); len(in) != 0 {
+			t.Fatalf("无记录器时 in_flight 应为空: %v", body["in_flight"])
+		}
+	})
+
+	t.Run("在途与最近窗口", func(t *testing.T) {
+		rec := reqlog.New(reqlog.Config{})
+		now := time.Now()
+		rec.Begin()
+		rec.BeginRequest(reqlog.ActiveRequest{RequestID: "live-1", Path: "/v1/chat/completions", Model: "qwenwork:global:kimi-k3.1-pro", Account: "账号(uid8)", AccountID: "pa_1", APIKey: "sk-x", Stream: true, StartedAt: now.Add(-2 * time.Second)})
+		rec.Begin()
+		rec.Record(reqlog.Event{RequestID: "done-1", Time: now.Add(-30 * time.Second), Path: "/v1/chat/completions", Model: "qwenwork:global:kimi-k3.1-pro", Account: "账号(uid8)", Status: 200, OK: true, Outcome: reqlog.OutcomeSuccess, DurationMs: 1200, TotalTokens: 42})
+		rec.Begin()
+		rec.Record(reqlog.Event{RequestID: "old-1", Time: now.Add(-5 * time.Minute), Path: "/v1/chat/completions", Model: "m", Status: 200, OK: true, Outcome: reqlog.OutcomeSuccess, DurationMs: 100})
+		p, _ := newPanelFor(t, Config{RequestLog: rec})
+
+		body := autoDecode(t, get(p, http.MethodGet, "/panel/api/live?window=60"))
+		if body["window_s"] != float64(60) {
+			t.Fatalf("window_s=%v", body["window_s"])
+		}
+		inFlight, _ := body["in_flight"].([]any)
+		if len(inFlight) != 1 {
+			t.Fatalf("in_flight 应 1 条: %v", body["in_flight"])
+		}
+		live := inFlight[0].(map[string]any)
+		if live["request_id"] != "live-1" || live["model"] != "qwenwork:global:kimi-k3.1-pro" || live["account"] != "账号(uid8)" || live["api_key"] != "sk-x" {
+			t.Fatalf("在途轮廓不对: %v", live)
+		}
+		if live["stream"] != true {
+			t.Fatalf("在途请求应带 stream 标记: %v", live)
+		}
+		if ms, _ := live["elapsed_ms"].(float64); ms < 1000 {
+			t.Fatalf("elapsed_ms 应 >= 1000: %v", live["elapsed_ms"])
+		}
+		recent, _ := body["recent"].([]any)
+		if len(recent) != 1 || recent[0].(map[string]any)["request_id"] != "done-1" {
+			t.Fatalf("recent 应只含窗口内的 done-1: %v", recent)
+		}
+		// 窗口夹取：小于 10 按 10，大于 300 按 300
+		if got := autoDecode(t, get(p, http.MethodGet, "/panel/api/live?window=1"))["window_s"]; got != float64(10) {
+			t.Fatalf("窗口下限应 10: %v", got)
+		}
+		if got := autoDecode(t, get(p, http.MethodGet, "/panel/api/live?window=9999"))["window_s"]; got != float64(300) {
+			t.Fatalf("窗口上限应 300: %v", got)
+		}
+	})
+
+	t.Run("池与冷却", func(t *testing.T) {
+		pl := pool.New("")
+		pl.Add(&auth.Auth{UID: "u-cool", Nickname: "冷却号", Domain: "cn"})
+		pl.Cooldown("u-cool", pool.CoolSoft, 30*time.Second, "429 rate limit")
+		pl.Add(&auth.Auth{UID: "u-ok", Nickname: "好号", Domain: "cn"})
+		p, _ := newPanelFor(t, Config{Pool: pl})
+		body := autoDecode(t, get(p, http.MethodGet, "/panel/api/live"))
+		poolRows, _ := body["pool"].([]any)
+		if len(poolRows) != 2 {
+			t.Fatalf("pool 应 2 个账号: %v", body["pool"])
+		}
+		cools, _ := body["cooldowns"].([]any)
+		if len(cools) != 1 {
+			t.Fatalf("cooldowns 应 1 条: %v", body["cooldowns"])
+		}
+		c := cools[0].(map[string]any)
+		if c["account_id"] != "u-cool" || c["reason"] != "429 rate limit" {
+			t.Fatalf("冷却条目不对: %v", c)
+		}
+		if ms, _ := c["until_ms"].(float64); ms <= float64(time.Now().UnixMilli()) {
+			t.Fatalf("until_ms 应在未来: %v", c["until_ms"])
+		}
+	})
+}

@@ -8,7 +8,7 @@ import { Button, Description, Input, Label, ListBox, Select, Tabs, TextArea, Tex
 import { useQueryClient } from '@tanstack/react-query'
 import { encode } from 'uqr'
 import { errorMessage, post } from '../lib/api'
-import { normalizeQwenWorkCredentialInput, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, supportsProviderCheckin } from '../lib/accounts'
+import { normalizeQwenWorkCredentialInput, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput } from '../lib/accounts'
 import { copyText } from '../lib/clipboard'
 import { toastError } from '../lib/hooks'
 import { qk, useProxies } from '../lib/queries'
@@ -52,7 +52,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
   const [login, setLogin] = useState<Login | null>(null)
   const [callback, setCallback] = useState('')
   const [busy, setBusy] = useState(false)
-  const canCheckin = supportsProviderCheckin([target])
+  const traeCheckin = target === 'traework:cn' || target === 'traecode:cn'
   const isRaccoon = target.startsWith('raccoon:')
   const isQwenWork = target.startsWith('qwenwork:')
   const invalidateMutated = useCallback(() => {
@@ -176,7 +176,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
       <Tabs.Panel id="login" className="pt-4">
         <div className="flex flex-col gap-4">
           {proxyPicker}
-          {canCheckin && (
+          {traeCheckin && (
             <TextField value={deviceID} onChange={(v) => setDeviceID(v.includes('iCubeAuthInfo://icube-dc:') ? normalizeTraeDeviceIdInput(v) : v)}>
               <Label>Trae 设备 ID（did，可选）</Label>
               <Input placeholder="留空自动生成；签到需官方客户端 15～16 位数字 did" />
@@ -184,7 +184,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
             </TextField>
           )}
           <div className="flex flex-wrap gap-2">
-            <BusyButton busy={busy} isDisabled={requireBound && !proxyID} onPress={() => void run(async () => { setLogin(await post<Login>('providers/login', { target, proxy_id: proxyID, device_id: canCheckin ? normalizeTraeDeviceIdInput(deviceID).trim() : '', mode: isRaccoon ? 'loopback' : '' })); setCallback('') })}>网页授权登录</BusyButton>
+            <BusyButton busy={busy} isDisabled={requireBound && !proxyID} onPress={() => void run(async () => { setLogin(await post<Login>('providers/login', { target, proxy_id: proxyID, device_id: traeCheckin ? normalizeTraeDeviceIdInput(deviceID).trim() : '', mode: isRaccoon ? 'loopback' : '' })); setCallback('') })}>网页授权登录</BusyButton>
             {isRaccoon && (
               <BusyButton busy={busy} variant="secondary" isDisabled={requireBound && !proxyID} onPress={() => void run(async () => { setLogin(await post<Login>('providers/login', { target, proxy_id: proxyID, mode: 'qr' })); setCallback('') })}>微信扫码登录</BusyButton>
             )}

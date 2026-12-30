@@ -10,6 +10,7 @@ import (
 	"encoding/json"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	goruntime "runtime"
 	"slices"
@@ -21,6 +22,8 @@ import (
 	"github.com/google/uuid"
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 	"github.com/router-for-me/CLIProxyAPI/v8/sdk/translator/builtin"
+
+	"github.com/yreidev/workbuddy2api-panel/internal/logfmt"
 )
 
 // 千问办公国际版 MaaS 通道：桌面 chat-modes 目录 + /api/desktop-sessions 签发临时会话，
@@ -290,6 +293,58 @@ func qwenworkGenericTierLabel(name string) bool {
 	return false
 }
 
+// qwenworkModeDescription 取 chat-modes 的模型说明（i18n 优先，缺省回落直填字段）。
+func qwenworkModeDescription(row map[string]any) (string, string) {
+	zh := qwenworkText(row, "description")
+	en := qwenworkText(row, "description_en", "descriptionEn")
+	i18n := object(row["i18n"])
+	desc := object(i18n["description"])
+	if desc == nil {
+		desc = object(i18n["descriptionEn"])
+	}
+	if desc != nil {
+		if v := qwenworkText(desc, "zh", "zh-CN"); v != "" && zh == "" {
+			zh = v
+		}
+		if v := qwenworkText(desc, "en"); v != "" && en == "" {
+			en = v
+		}
+	}
+	if zh == "" {
+		zh = en
+	}
+	return zh, en
+}
+
+// qwenworkModePromo 取 chat-modes 的营销标签（badges / promotion.badge 的 zh 与 en）。
+func qwenworkModePromo(row map[string]any) (string, string) {
+	labels := func(v any) (string, string) {
+		obj := object(v)
+		if obj == nil {
+			return "", ""
+		}
+		return qwenworkText(obj, "zh", "zh-CN"), qwenworkText(obj, "en")
+	}
+	if badges, ok := row["badges"].([]any); ok {
+		for _, b := range badges {
+			badge := object(b)
+			if badge == nil {
+				continue
+			}
+			zh, en := labels(badge["labels"])
+			if zh != "" || en != "" {
+				return zh, en
+			}
+		}
+	}
+	if promo := object(row["promotion"]); promo != nil {
+		if zh, en := labels(promo["badge"]); zh != "" || en != "" {
+			return zh, en
+		}
+	}
+	return "", ""
+}
+
 // qwenworkMaasEfforts 汇总 thinking_policy/thinking_config 声明的思考档位，按出现顺序去重（不区分大小写）。
 func qwenworkMaasEfforts(row map[string]any) []any {
 	var efforts []string
@@ -473,6 +528,7 @@ func qwenworkParseChatModes(root map[string]any) ([]Model, error) {
 			"reasoning": reasoning, "is_reasoning": reasoning, "is_vl": vision, "supportsImages": vision,
 			"max_input_tokens": current, "permissionKnown": row["enable"] != nil, "accountEnabled": true,
 			"supportsReasoningEffort": len(efforts) > 0, "efforts": efforts, "isDefault": false,
+			"default_effort": qwenworkRowDefaultEffort(row),
 		}
 		maxOut := route.MaxOutput
 		if maxOut <= 0 {
@@ -488,7 +544,22 @@ func qwenworkParseChatModes(root map[string]any) ([]Model, error) {
 		if len(tiers) > 0 {
 			native["tiers"] = tiers
 		}
-		models = append(models, Model{ID: key, Name: display, Tools: true, Context: window, Native: native})
+		descZh, descEn := qwenworkModeDescription(row)
+		promoZh, promoEn := qwenworkModePromo(row)
+		models = append(models, Model{
+			ID: key, Name: display, Tools: true, Context: window,
+			MaxOutput:         maxOut,
+			SupportsReasoning: qwenworkReasoningFlag(row),
+			Efforts:           qwenworkStringEfforts(efforts),
+			DefaultEffort:     qwenworkRowDefaultEffort(row),
+			Credits:           qwenworkPriceFactor(row),
+			SupportsImages:    vision,
+			Description:       descZh,
+			DescriptionEn:     descEn,
+			PromoLabel:        promoZh,
+			PromoLabelEn:      promoEn,
+			Native:            native,
+		})
 		keys = append(keys, keyLower)
 	}
 	return models, nil
@@ -603,6 +674,14 @@ func (q *QwenWork) qwenworkMaasSession(ctx context.Context, c Credential, force 
 	if requested == "" {
 		requested = strings.TrimSpace(conversation)
 		if len(requested) > 200 {
+			requested = ""
+		}
+	}
+	if requested != "" {
+		// 官方签发接口要求 session_id 必须是 UUID；非 UUID 的网关会话键不发送，由上游分配会话编号。
+		if parsed, err := uuid.Parse(requested); err == nil {
+			requested = parsed.String()
+		} else {
 			requested = ""
 		}
 	}
@@ -763,6 +842,10 @@ func (q *QwenWork) qwenworkMaasChat(ctx context.Context, c Credential, model Mod
 	}
 	body["model"] = upstream
 	body["stream"] = true
+	effort, reasoning, shapeErr := qwenworkMaasShape(body, config)
+	if shapeErr != nil {
+		return shapeErr
+	}
 	payload, err := json.Marshal(body)
 	if err != nil {
 		return err
@@ -772,7 +855,9 @@ func (q *QwenWork) qwenworkMaasChat(ctx context.Context, c Credential, model Mod
 		if len(payload) == 0 {
 			return &Error{Status: 502, Code: "qwenwork_upstream_error", Message: "千问办公 MaaS 请求转换失败"}
 		}
+		payload = qwenworkMaasAnthropicShape(payload, effort, reasoning, config)
 	}
+	turnKey := turnKeyFromContext(ctx)
 	retried, refreshed := false, false
 	for {
 		session, err := q.qwenworkMaasSession(ctx, c, false, conversation)
@@ -798,6 +883,14 @@ func (q *QwenWork) qwenworkMaasChat(ctx context.Context, c Credential, model Mod
 		headers.Set("Cache-Control", "no-cache")
 		headers.Set("X-Session-Id", session.SessionID)
 		qwenworkMaasTurnHeaders(headers)
+		turnID := qwenworkTurnID(turnKey)
+		headers.Set("x-mm-client-request-id", turnID)
+		if turnKey != "" {
+			// 同一对话轮内的模型调用共用回合编号与请求集（对齐官方客户端一次提问一个 turnId），
+			// 上游按回合归并计费；无轮级键时保持旧行为（每次随机编号）。
+			headers.Set("x-mm-request-set", qwenworkTurnRequestSetID(turnID))
+			headers.Set("x-mm-client-trace-id", qwenworkTurnTraceID(turnID))
+		}
 		path := qwenworkMaasChatPath
 		if anthropic {
 			path = qwenworkMaasMessagesPath
@@ -806,6 +899,9 @@ func (q *QwenWork) qwenworkMaasChat(ctx context.Context, c Credential, model Mod
 		resp, err := request(ctx, q.HTTP, "POST", session.BaseURL+path, payload, headers)
 		if err != nil {
 			var upstreamErr *Error
+			if errors.As(err, &upstreamErr) {
+				log.Printf("qwenwork maas chat request failed: status=%d body=%s", upstreamErr.Status, logfmt.Truncate(compactJSON(upstreamErr.Body), 300))
+			}
 			if errors.As(err, &upstreamErr) && (upstreamErr.Status == 401 || upstreamErr.Code == "qwenwork_auth_expired") && !retried {
 				retried = true
 				if !refreshed {
@@ -822,6 +918,31 @@ func (q *QwenWork) qwenworkMaasChat(ctx context.Context, c Credential, model Mod
 			return qwenworkRequestError(qwenworkIntl, err)
 		}
 		emitted, err := qwenworkMaasConsume(ctx, resp, anthropic, upstream, emit)
+		if err == nil {
+			// MaaS 流只带 token 用量，成功后再按回合编号回查单轮扣费，以内部 usage 帧交给 requestMeter；
+			// 上游按轮账单延迟入账时登记后台轮询，响应结束后由执行层补记积分。
+			credit, state := q.qwenworkTurnCreditOnce(ctx, c, session.SessionID, turnID)
+			switch state {
+			case qwenworkTurnCreditSettled:
+				// 按轮账单是整轮累计值：同轮多次调用只计入新增部分（按账号会话+回合隔离，换号不串账）。
+				if delta, ok := q.qwenworkCreditDelta(session.SessionID+"\x00"+turnID, credit); ok {
+					if emitErr := emit(map[string]any{"usage": map[string]any{"credits": delta}}); emitErr != nil {
+						return emitErr
+					}
+				}
+			case qwenworkTurnCreditPending:
+				if slot := lateCreditFromContext(ctx); slot != nil {
+					sessionID := session.SessionID
+					slot.poll = func(pollCtx context.Context) (float64, bool) {
+						total, ok := q.qwenworkTurnCreditPoll(pollCtx, c, sessionID, turnID)
+						if !ok {
+							return 0, false
+						}
+						return q.qwenworkCreditDelta(sessionID+"\x00"+turnID, total)
+					}
+				}
+			}
+		}
 		if err != nil && !emitted && !retried {
 			var upstreamErr *Error
 			if errors.As(err, &upstreamErr) && (upstreamErr.Status == 401 || upstreamErr.Code == "qwenwork_auth_expired") {
@@ -864,7 +985,9 @@ func qwenworkMaasConsume(ctx context.Context, resp *http.Response, anthropic boo
 		case string:
 			body["message"] = v
 		}
-		return false, qwenworkFailure(qwenworkIntl, status, body)
+		err := qwenworkFailure(qwenworkIntl, status, body)
+		log.Printf("qwenwork maas chat failed: status=%d body=%s", status, logfmt.Truncate(string(raw), 300))
+		return false, err
 	}
 	emitted := false
 	seen := map[int64]bool{}

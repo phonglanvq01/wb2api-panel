@@ -43,6 +43,12 @@ type QuotaPackage struct {
 	EndsAt    time.Time `json:"ends_at,omitzero"`
 	ExpiresAt time.Time `json:"expires_at,omitzero"`
 	RefreshAt time.Time `json:"refresh_at,omitzero"`
+	// Lifecycle 钱包生命周期分类（active／upcoming／expired），供面板按网页版分组展示。
+	Lifecycle string `json:"lifecycle,omitempty"`
+	// PeriodType 额度周期分类（daily_credits／monthly_credits／longterm_credits）。
+	PeriodType string `json:"period_type,omitempty"`
+	// Source 钱包来源标识（如 daily_refresh／user_registration），Name 为来源显示名。
+	Source string `json:"source,omitempty"`
 }
 
 // QuotaStatus 查询失败时保留上次成功快照；查询错误与推理错误、冷却独立。
@@ -87,6 +93,10 @@ func (m *Manager) Quota(ctx context.Context, id string, force bool) (QuotaStatus
 		if rt.importing {
 			m.mu.Unlock()
 			return QuotaStatus{}, errors.New("账号正在导入凭证，请稍后查询额度")
+		}
+		if m.accountOff(account) {
+			m.mu.Unlock()
+			return QuotaStatus{}, ErrQwenWorkDisabled
 		}
 		if flight := rt.quotaFlight; flight != nil {
 			m.mu.Unlock()

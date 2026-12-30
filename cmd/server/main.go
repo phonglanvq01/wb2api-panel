@@ -376,12 +376,16 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		UpdateChannel:        cfg.Panel.UpdateChannel,
 		Announcements:        cfg.Panel.Announcements,
 		CheckinOnAdd:         cfg.Schedule.CheckinOnAdd,
+		QwenWorkEnabled:      cfg.QwenWork.Enabled,
 		ModelRoutes:          cfg.ModelRoutes,
 		HiddenModels:         livecfg.NormalizeHiddenModels(cfg.Models.Hidden),
 		ChannelBlocked:       livecfg.NormalizeChannelBlocked(cfg.Models.Blocked),
 		VisibleMode:          livecfg.NormalizeVisibleMode(cfg.Models.VisibleMode),
 		VisibleModels:        livecfg.NormalizeVisibleModels(cfg.Models.Visible),
 	})
+	if !cfg.QwenWork.Enabled {
+		log.Printf("千问办公已关闭（qwenwork.enabled=false）：不派发 qwenwork:* 请求，后台任务跳过千问办公账号")
+	}
 	p.SetChannelBlocked(func(target, model string) bool {
 		return live.Load().IsChannelBlocked(target, model)
 	})
@@ -427,6 +431,9 @@ func run(ctx context.Context, cfg *Config, cfgPath string, upd *selfupdate.Updat
 		}
 		_, _, blocked := p.GroupBlocksModel(groups, target, model)
 		return blocked
+	})
+	providerManager.SetTargetDisabled(func(target string) bool {
+		return strings.HasPrefix(target, "qwenwork:") && !live.Load().QwenWorkEnabled
 	})
 	if err := providerManager.EnableQoderUMID(up.EnvProxyURL()); err != nil {
 		return false, err
@@ -934,6 +941,7 @@ func saveConfig(raw []byte, path string, live *livecfg.Holder, p *pool.Pool, up 
 		UpdateChannel:        runtimeCfg.Panel.UpdateChannel,
 		Announcements:        runtimeCfg.Panel.Announcements,
 		CheckinOnAdd:         runtimeCfg.Schedule.CheckinOnAdd,
+		QwenWorkEnabled:      runtimeCfg.QwenWork.Enabled,
 		ModelRoutes:          runtimeCfg.ModelRoutes,
 		HiddenModels:         livecfg.NormalizeHiddenModels(runtimeCfg.Models.Hidden),
 		ChannelBlocked:       livecfg.NormalizeChannelBlocked(runtimeCfg.Models.Blocked),

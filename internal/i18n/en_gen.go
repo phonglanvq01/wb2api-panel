@@ -139,6 +139,7 @@ var exactEN = map[string]string{
 	"今天已签到":                   "Checked in today",
 	"今天已签到（签到状态）":             "Checked in today (check-in status)",
 	"今日已签到":                   "Checked in today",
+	"今日没有可领取的每日免费积分":          "No daily free credits to claim today",
 	"代理「":                     "Proxy \"",
 	"代理地址不对":                  "Invalid proxy address",
 	"代理池不存在：":                 "Proxy pool not found: ",

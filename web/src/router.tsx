@@ -19,6 +19,7 @@ import { KeysPage } from './pages/keys/KeysPage'
 import { LogsPage } from './pages/logs/LogsPage'
 import { ModelsPage } from './pages/models/ModelsPage'
 import { ProxiesPage } from './pages/proxies/ProxiesPage'
+import { LiveRouting } from './pages/live/LiveRouting'
 import { RequestMetrics } from './pages/requests/RequestMetrics'
 import { TaskCenterPage } from './pages/taskcenter/TaskCenterPage'
 
@@ -90,9 +91,10 @@ const logsRoute = createRoute({
   },
 })
 const requestsRoute = createRoute({ getParentRoute: () => rootRoute, path: '/requests', component: RequestMetrics, staticData: { title: '请求记录' } })
+const liveRoute = createRoute({ getParentRoute: () => rootRoute, path: '/live', component: LiveRouting, staticData: { title: '实时路由' } })
 
 const routeTree = rootRoute.addChildren([
-  indexRoute, accountsRoute, providersRoute, proxiesRoute, usageRoute, requestsRoute, packagesRoute, creditsRoute, taskCenterRoute, modelsRoute, keysRoute, configRoute, logsRoute,
+  indexRoute, accountsRoute, providersRoute, proxiesRoute, usageRoute, requestsRoute, liveRoute, packagesRoute, creditsRoute, taskCenterRoute, modelsRoute, keysRoute, configRoute, logsRoute,
 ])
 
 // 旧版面板的地址是 #accounts、#usage…（没有斜杠），书签打开时换成新格式

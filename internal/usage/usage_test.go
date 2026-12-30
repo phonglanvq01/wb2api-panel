@@ -6,6 +6,7 @@ package usage
 
 import (
 	"encoding/json"
+	"math"
 	"os"
 	"path/filepath"
 	"slices"
@@ -471,5 +472,27 @@ func TestAddNormalizesNonLocalZoneBeforeBucketing(t *testing.T) {
 	snap := r.SnapshotWindow(Window{From: cstMidnight, KeySet: true, Key: "admin"}, nil, nil)
 	if snap.Totals.Requests != 1 || snap.Totals.TotalTokens != 20 {
 		t.Fatalf("跨时区时间入桶未按 time.Local 对齐: %+v", snap.Totals)
+	}
+}
+
+func TestAddLateCredit(t *testing.T) {
+	r := New("")
+	now := time.Now()
+	r.Add(now, "qwenwork:global", "acct", "qwenwork:global:kimi-k3.1-pro", Delta{PromptTokens: 10, HasPromptTokens: true, CompletionTokens: 5, HasCompletion: true}, true)
+	if s := r.Snapshot(24, nil); s.Totals.Credits != 0 || s.Totals.CreditSamples != 0 || s.Totals.Requests != 1 {
+		t.Fatalf("初始 = %+v", s.Totals)
+	}
+	r.AddLateCredit(now, "qwenwork:global", "acct", "qwenwork:global:kimi-k3.1-pro", 0.25)
+	r.AddLateCredit(now, "qwenwork:global", "acct", "qwenwork:global:kimi-k3.1-pro", -1)
+	r.AddLateCredit(now, "qwenwork:global", "acct", "qwenwork:global:kimi-k3.1-pro", math.NaN())
+	s := r.Snapshot(24, nil)
+	if s.Totals.Credits != 0.25 || s.Totals.CreditSamples != 1 {
+		t.Fatalf("补记积分 = %+v", s.Totals)
+	}
+	if s.Totals.Requests != 1 {
+		t.Fatalf("补记不应增加请求数: %d", s.Totals.Requests)
+	}
+	if s.Totals.CreditTokens != 0 || s.Totals.CreditsPer1MTokens != 0 {
+		t.Fatalf("补记不应污染配对样本: %+v", s.Totals)
 	}
 }

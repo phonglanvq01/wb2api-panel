@@ -34,16 +34,26 @@ import (
 
 // Model 保留当前账号的目录；Tools 表示适配器支持工具协议，真实模型能力另需验收。
 type Model struct {
-	ID                 string         `json:"id"`
-	Name               string         `json:"name"`
-	Tools              bool           `json:"tools"`
-	Context            int64          `json:"context_window,omitempty"`
-	MaxOutput          int64          `json:"max_output_tokens,omitempty"`
-	SupportsReasoning  *bool          `json:"supports_reasoning,omitempty"`
-	CanDisableThinking bool           `json:"can_disable_thinking,omitempty"`
-	Efforts            []string       `json:"supported_efforts,omitempty"`
-	DefaultEffort      string         `json:"default_effort,omitempty"`
-	Native             map[string]any `json:"-"`
+	ID                 string   `json:"id"`
+	Name               string   `json:"name"`
+	Tools              bool     `json:"tools"`
+	Context            int64    `json:"context_window,omitempty"`
+	MaxOutput          int64    `json:"max_output_tokens,omitempty"`
+	SupportsReasoning  *bool    `json:"supports_reasoning,omitempty"`
+	CanDisableThinking bool     `json:"can_disable_thinking,omitempty"`
+	Efforts            []string `json:"supported_efforts,omitempty"`
+	DefaultEffort      string   `json:"default_effort,omitempty"`
+	// Credits 积分倍率原文（如 "x0.1"），仅展示。
+	Credits string `json:"credits,omitempty"`
+	// SupportsImages 视觉输入能力（目录声明）。
+	SupportsImages bool `json:"supports_images,omitempty"`
+	// Description / DescriptionEn 模型说明，英文界面优先 DescriptionEn。
+	Description   string `json:"description,omitempty"`
+	DescriptionEn string `json:"description_en,omitempty"`
+	// PromoLabel / PromoLabelEn 营销标签（如首发上线）。
+	PromoLabel   string         `json:"promo_label,omitempty"`
+	PromoLabelEn string         `json:"promo_label_en,omitempty"`
+	Native       map[string]any `json:"-"`
 }
 
 type Credential struct {
@@ -245,6 +255,7 @@ type Manager struct {
 	proxies               *proxies.Registry
 	usage                 *usage.Recorder
 	modelBlocked          func(target, model string, groups []string) bool
+	targetDisabled        func(target string) bool
 	checkinPace           func(ctx context.Context, fallback time.Duration) bool
 	qoderMachine          *qoderMachine
 }
@@ -1078,6 +1089,10 @@ func (m *Manager) Models(ctx context.Context, id, target string, force bool) ([]
 			m.mu.Unlock()
 			return nil, errors.New("账号不属于该上游")
 		}
+		if m.targetOff(target) {
+			m.mu.Unlock()
+			return nil, ErrQwenWorkDisabled
+		}
 		cached := rt.catalogs[target]
 		if !force && cached.fresh(time.Now()) {
 			out := slices.Clone(cached.models)
@@ -1244,9 +1259,35 @@ func (m *Manager) proxyHosts() map[string][]string {
 // SetUsage 在开始服务前接入共用时序账本；平台累计账本仍保留，旧记录不伪造时间。
 func (m *Manager) SetUsage(recorder *usage.Recorder) { m.usage = recorder }
 
+// AddLateCredit 为已完成请求补记上游延迟结算的积分（如千问办公按轮账单），不重复计请求数。
+func (m *Manager) AddLateCredit(target, accountID, publicModel string, credit float64) {
+	if m == nil || m.usage == nil {
+		return
+	}
+	m.usage.AddLateCredit(time.Now(), target, accountID, publicModel, credit)
+}
+
 // SetModelBlocked 在开始服务前接入渠道级与分组级模型屏蔽判定；回调仅在 m.mu 锁外调用。
 func (m *Manager) SetModelBlocked(fn func(target, model string, groups []string) bool) {
 	m.modelBlocked = fn
+}
+
+// ErrQwenWorkDisabled 千问办公总开关关闭（qwenwork.enabled=false）时，所有千问办公上游调用直接返回它。
+var ErrQwenWorkDisabled = errors.New("千问办公已关闭（qwenwork.enabled=false）")
+
+// SetTargetDisabled 接入平台总开关判定（如 qwenwork.enabled=false 时关闭 qwenwork:*）；nil = 全部启用。
+func (m *Manager) SetTargetDisabled(fn func(target string) bool) {
+	m.targetDisabled = fn
+}
+
+// targetOff 报告目标平台是否被总开关关闭；未接回调时一律 false。
+func (m *Manager) targetOff(target string) bool {
+	return m != nil && m.targetDisabled != nil && m.targetDisabled(target)
+}
+
+// accountOff 账号所属任一目标被总开关关闭时为 true。
+func (m *Manager) accountOff(a Account) bool {
+	return slices.ContainsFunc(a.Targets, m.targetOff)
 }
 
 type unboundRouteKey struct{}

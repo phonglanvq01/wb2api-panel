@@ -14,12 +14,14 @@ import (
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	sdktranslator "github.com/router-for-me/CLIProxyAPI/v8/sdk/translator"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
 	"github.com/yreidev/workbuddy2api-panel/internal/livecfg"
 	"github.com/yreidev/workbuddy2api-panel/internal/reqlog"
+	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 )
 
 const claudeBody = `{"model":"glm-5.2","max_tokens":1024,"stream":%s,
@@ -560,4 +562,54 @@ func TestResponsesOrphanClosingTagsFailsInsteadOfSilentTurn(t *testing.T) {
 			t.Fatalf("Anthropic 流应发出 error 事件说明原因: %s", body)
 		}
 	})
+}
+
+// 在途实时视图：请求进入后 ActiveRequests 有轮廓（模型/账号/密钥随选号与鉴权更新），结束后移除。
+func TestBridgeActiveRequestTracking(t *testing.T) {
+	release := make(chan struct{})
+	up := &upstream.Client{
+		HTTP: &http.Client{Transport: roundTripFunc(func(r *http.Request) (*http.Response, error) {
+			<-release
+			return &http.Response{
+				StatusCode: 200,
+				Header:     http.Header{"Content-Type": []string{"text/event-stream"}},
+				Body:       io.NopCloser(strings.NewReader(sseOK)),
+			}, nil
+		})},
+		ChatBaseCN:    "https://fake.example",
+		BillingBaseCN: "https://fake.example",
+	}
+	rl := reqlog.New(reqlog.Config{})
+	h := NewHandler(Config{Pool: testPoolWith(&auth.Auth{UID: "u1", Nickname: "号一", AccessToken: "at1", ExpiresAt: 9999999999}), Upstream: up, RequestLog: rl, APIKey: "sk-admin"})
+
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		req := httptest.NewRequest(http.MethodPost, "/v1/messages", strings.NewReader(strings.Replace(claudeBody, "%s", "true", 1)))
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer sk-admin")
+		h.ServeHTTP(httptest.NewRecorder(), req)
+	}()
+
+	deadline := time.Now().Add(3 * time.Second)
+	var active []reqlog.ActiveRequest
+	for time.Now().Before(deadline) {
+		active = rl.ActiveRequests()
+		if len(active) == 1 && active[0].Model != "" && active[0].Account != "" {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	if len(active) != 1 {
+		t.Fatalf("应有 1 条在途请求: %+v", active)
+	}
+	a := active[0]
+	if a.Path != "/v1/messages" || a.Model == "" || a.AccountID != "u1" || a.APIKey != "管理员" {
+		t.Fatalf("在途轮廓不完整: %+v", a)
+	}
+	close(release)
+	<-done
+	if got := rl.ActiveRequests(); len(got) != 0 {
+		t.Fatalf("请求结束后在途应清空: %+v", got)
+	}
 }

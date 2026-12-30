@@ -150,6 +150,13 @@ export const CONFIG_TABS: ConfigTab[] = [
         ],
       },
       {
+        title: '千问办公',
+        fields: [
+          toggle('qwenwork_enabled', ['qwenwork', 'enabled'], '启用千问办公',
+            '关闭后网关不再向 qwenwork:* 上游发任何请求：对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、面板的额度 / 测活 / 签到 / 模型目录 / 登录请求直接返回已关闭；保存即生效'),
+        ],
+      },
+      {
         title: '成长任务自动执行',
         fields: [
           toggle('growth_enabled', ['schedule', 'growth_enabled'], '成长任务自动执行'),

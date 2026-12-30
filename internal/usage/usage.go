@@ -292,6 +292,35 @@ func (r *Recorder) Add(now time.Time, realm, uid, model string, d Delta, ok bool
 	r.revision++
 }
 
+// AddLateCredit 只补记积分观测，不计请求数：用于上游延迟结算的按轮扣费（如千问办公按轮账单）
+// 在响应结束后才确认、原请求已按未知积分入账的场景。落到不含倍率与密钥的独立桶，聚合时按
+// realm／账号／模型合并，不影响按倍率与密钥的细分。
+func (r *Recorder) AddLateCredit(now time.Time, realm, uid, model string, credit float64) {
+	if r == nil || math.IsNaN(credit) || math.IsInf(credit, 0) || credit <= 0 {
+		return
+	}
+	if realm == "" {
+		realm = "cn"
+	}
+	if model == "" {
+		model = "(unknown)"
+	}
+	scope := "h:" + now.In(time.Local).Format(hourLayout)
+	key := bucketKey(scope, realm, uid, model, "", "")
+	credit = NormalizeCredit(credit)
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	b := r.buckets[key]
+	if b == nil {
+		b = &bucket{Scope: scope, Realm: realm, UID: uid, Model: model}
+		r.buckets[key] = b
+	}
+	b.CR = NormalizeCredit(b.CR + credit)
+	b.CRN++
+	r.revision++
+}
+
 // Rollup 把超出 hourlyKeep 的小时桶折叠为日桶（按本地日历日）。
 // 幂等：同一小时反复折叠不会重复计数（先累加再删源桶）。
 func (r *Recorder) Rollup(now time.Time) {

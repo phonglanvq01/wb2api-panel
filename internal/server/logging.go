@@ -823,3 +823,30 @@ func gapText(d time.Duration) string {
 		return fmt.Sprintf("%.1f 小时", d.Hours())
 	}
 }
+
+// syncActiveTrace 把请求的当前状态同步到在途实时视图（面板「实时路由」页），
+// 在模型解析、选号、密钥识别等节点调用；请求结束时由 Record 移除。
+func (h *Handler) syncActiveTrace(tr *requestTrace) {
+	if tr == nil || h.cfg.RequestLog == nil {
+		return
+	}
+	h.cfg.RequestLog.UpdateRequest(tr.id, func(a *reqlog.ActiveRequest) {
+		if tr.stat != nil {
+			if tr.stat.model != "" {
+				a.Model = tr.stat.model
+			}
+			if tr.stat.target != "" {
+				a.Target = tr.stat.target
+			}
+			if tr.stat.uid != "" {
+				a.AccountID = tr.stat.uid
+				a.Account = logfmt.Label(tr.stat.uid, tr.stat.nick)
+				a.Proxy = tr.stat.proxy
+			}
+			a.Stream = tr.stat.mode == "stream"
+		}
+		if tr.apiKey != "" {
+			a.APIKey = tr.apiKey
+		}
+	})
+}

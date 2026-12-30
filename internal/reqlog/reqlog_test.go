@@ -237,3 +237,93 @@ func TestFilterAPIKey(t *testing.T) {
 		t.Fatal("密钥名筛选不对")
 	}
 }
+
+func TestAmendCreditMergesRecentAndArchive(t *testing.T) {
+	dir := t.TempDir()
+	r := New(Config{Enabled: true, Dir: dir, RetentionDays: 7})
+	base := time.Now().Add(-time.Minute)
+	r.Record(Event{Time: base, RequestID: "r1", Model: "qwenwork:global:kimi-k3.1-pro", Account: "账号(uid8)", Status: 200, OK: true, Outcome: OutcomeSuccess})
+	r.Record(Event{Time: base.Add(time.Second), RequestID: "r2", Model: "qwenwork:global:kimi-k3.1-pro", Account: "账号(uid8)", Status: 200, OK: true, Outcome: OutcomeSuccess, Credit: 0.1, HasCredit: true, CreditUnit: "credits"})
+	r.Record(Event{Time: base.Add(2 * time.Second), RequestID: "r3", Model: "other", Status: 200, OK: true, Outcome: OutcomeSuccess})
+	r.AmendCredit("r1", 0.25, "credits")
+	r.AmendCredit("r2", 9.0, "credits")       // 已有已知积分不覆盖
+	r.AmendCredit("r3", 0.5, "credits")       // 无积分单位的普通请求也允许补记
+	r.AmendCredit("missing", 0.75, "credits") // 尚未写入：先暂存，Record 时直接合并
+	r.Record(Event{Time: base.Add(3 * time.Second), RequestID: "missing", Model: "late", Status: 200, OK: true, Outcome: OutcomeSuccess})
+
+	byID := map[string]Event{}
+	for _, e := range r.Snapshot().Recent {
+		byID[e.RequestID] = e
+	}
+	if e := byID["r1"]; !e.HasCredit || e.Credit != 0.25 || e.CreditUnit != "credits" {
+		t.Fatalf("r1 recent = %+v", e)
+	}
+	if e := byID["r2"]; e.Credit != 0.1 {
+		t.Fatalf("r2 不应被覆盖: %+v", e)
+	}
+	if e := byID["missing"]; !e.HasCredit || e.Credit != 0.75 {
+		t.Fatalf("missing 暂存补记未合并: %+v", e)
+	}
+	r.Close()
+
+	rows, err := r.ReadArchive(10, Filter{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(rows) != 4 {
+		t.Fatalf("归档应合并修正记录，只留 4 条原记录: %d %+v", len(rows), rows)
+	}
+	byID = map[string]Event{}
+	for _, e := range rows {
+		byID[e.RequestID] = e
+	}
+	if e := byID["r1"]; !e.HasCredit || e.Credit != 0.25 || e.CreditUnit != "credits" {
+		t.Fatalf("归档 r1 = %+v", e)
+	}
+	if e := byID["r2"]; e.Credit != 0.1 {
+		t.Fatalf("归档 r2 = %+v", e)
+	}
+	if e := byID["r3"]; !e.HasCredit || e.Credit != 0.5 {
+		t.Fatalf("归档 r3 = %+v", e)
+	}
+
+	rows, err = r.ReadArchive(10, Filter{Model: "kimi"})
+	if err != nil || len(rows) != 2 {
+		t.Fatalf("按模型筛选 = %d %v", len(rows), err)
+	}
+	for _, e := range rows {
+		if e.RequestID == "r1" && (!e.HasCredit || e.Credit != 0.25) {
+			t.Fatalf("筛选后 r1 丢补记: %+v", e)
+		}
+	}
+
+	rows, err = r.ReadArchive(2, Filter{})
+	if err != nil || len(rows) != 2 || rows[0].RequestID != "missing" || rows[1].RequestID != "r3" {
+		t.Fatalf("limit=2 应返回最新两条原记录: %+v %v", rows, err)
+	}
+}
+
+func TestActiveRequestsLifecycle(t *testing.T) {
+	r := New(Config{})
+	r.BeginRequest(ActiveRequest{RequestID: "a", Path: "/v1/chat/completions"})
+	r.BeginRequest(ActiveRequest{RequestID: "b", Path: "/v1/messages"})
+	r.UpdateRequest("a", func(a *ActiveRequest) { a.Model = "m1"; a.Account = "acct"; a.APIKey = "k" })
+	active := r.ActiveRequests()
+	if len(active) != 2 {
+		t.Fatalf("active=%d, want 2", len(active))
+	}
+	for _, a := range active {
+		if a.RequestID == "a" && (a.Model != "m1" || a.Account != "acct" || a.APIKey != "k") {
+			t.Fatalf("UpdateRequest 未生效: %+v", a)
+		}
+	}
+	r.Record(Event{RequestID: "a", Status: 200, OK: true, DurationMs: 5})
+	if got := r.ActiveRequests(); len(got) != 1 || got[0].RequestID != "b" {
+		t.Fatalf("Record 后应只留 b: %+v", got)
+	}
+	// 空 ID 不登记
+	r.BeginRequest(ActiveRequest{})
+	if got := r.ActiveRequests(); len(got) != 1 {
+		t.Fatalf("空 ID 不应登记: %+v", got)
+	}
+}

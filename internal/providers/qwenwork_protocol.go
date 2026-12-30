@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"slices"
 	"sort"
+	"strconv"
 	"strings"
 	"time"
 
@@ -307,77 +308,19 @@ type qwenworkThinking struct {
 	effort  string
 }
 
-// qwenworkResolveThinking 按目录声明优先、常见别名其次解析思考档位。
+// qwenworkResolveThinking 按模型目录声明的思考档位解析思考开关与档位：请求没传档位时补模型默认档位，
+// 不支持的档位（如 max）收敛到最接近的允许档位（如只声明 high 的模型 → high），模型声明了档位时不允许关闭思考。
 func qwenworkResolveThinking(body map[string]any, config map[string]any) qwenworkThinking {
-	var raw any
-	hasRaw := false
-	for _, key := range []string{"reasoning_effort", "reasoning", "thinking"} {
-		if v, ok := body[key]; ok {
-			raw, hasRaw = v, true
-			break
-		}
-	}
 	if !truthy(config["reasoning"]) {
 		return qwenworkThinking{}
 	}
-	if b, ok := raw.(bool); ok && !b {
-		return qwenworkThinking{}
-	}
-	if s, ok := raw.(string); ok && (s == "off" || s == "none" || s == "disabled") {
+	declared := qwenworkDeclaredEfforts(config)
+	requested := qwenworkRequestedEffort(body)
+	if requested == "none" && (len(declared) == 0 || slices.Contains(declared, "none")) {
 		return qwenworkThinking{}
 	}
 	enabled := true
-	if !hasRaw || raw == nil {
-		return qwenworkThinking{enabled: &enabled}
-	}
-	if b, ok := raw.(bool); ok && b {
-		return qwenworkThinking{enabled: &enabled}
-	}
-	if v, ok := config["supportsReasoningEffort"]; ok {
-		if b, ok := v.(bool); ok && !b {
-			return qwenworkThinking{enabled: &enabled}
-		}
-	}
-	asked := ""
-	if s, ok := raw.(string); ok {
-		asked = s
-	} else {
-		asked = compactJSON(raw)
-	}
-	asked = strings.ToLower(strings.TrimSpace(asked))
-	var declared []string
-	if list, ok := config["efforts"].([]any); ok {
-		for _, item := range list {
-			if s, ok := item.(string); ok {
-				declared = append(declared, s)
-			}
-		}
-	}
-	wanted := asked
-	if !slices.Contains(declared, asked) {
-		switch asked {
-		case "minimal", "min":
-			wanted = "low"
-		case "high", "max":
-			wanted = "xhigh"
-		}
-	}
-	pool := declared
-	if len(pool) == 0 {
-		pool = []string{"low", "medium", "xhigh"}
-	}
-	effort := ""
-	switch {
-	case slices.Contains(pool, wanted):
-		effort = wanted
-	case slices.Contains(declared, "medium"):
-		effort = "medium"
-	case len(declared) > 0:
-		effort = declared[0]
-	default:
-		effort = "medium"
-	}
-	return qwenworkThinking{enabled: &enabled, effort: effort}
+	return qwenworkThinking{enabled: &enabled, effort: qwenworkCoerceEffort(requested, declared, qwenworkDefaultEffort(config))}
 }
 
 func qwenworkSessionID(ed qwenworkEdition, c Credential, key, seed string) string {
@@ -456,7 +399,7 @@ func qwenworkRecordID(ed qwenworkEdition, key string, messages, tools []any, lim
 }
 
 // qwenworkBuildPayload 构造 qoder_work/processing 信封；国内与国际的字段校验与编号规则按各自客户端实现。
-func qwenworkBuildPayload(ed qwenworkEdition, body map[string]any, model Model, c Credential, session string) (map[string]any, bool, error) {
+func qwenworkBuildPayload(ed qwenworkEdition, body map[string]any, model Model, c Credential, session, turnKey string) (map[string]any, bool, error) {
 	intl := ed.Intl
 	config := object(model.Native)
 	key := text(config["key"])
@@ -505,19 +448,31 @@ func qwenworkBuildPayload(ed qwenworkEdition, body map[string]any, model Model, 
 			limit = n
 		}
 	}
-	if limit > qwenworkMaxOutput {
-		limit = qwenworkMaxOutput
+	if limit > qwenworkOutputCap(config) {
+		limit = qwenworkOutputCap(config)
+	}
+	if trimmed, dropped, trimErr := qwenworkTrimForContext(messages, tools, qwenworkModelContext(config), limit); trimErr != nil {
+		return nil, false, trimErr
+	} else if dropped > 0 {
+		messages = trimmed
 	}
 	requestID := uuid.NewString()
 	record := requestID
+	turnID := qwenworkTurnID(turnKey)
+	beginAt := time.Now().UnixMilli()
 	sid := ""
 	var systemValue any = ""
 	if intl {
 		// 国际 2.x 官方客户端：request_id/request_set_id/chat_record_id 同为 UUID，session_id 为会话 UUID；
 		// 系统提示词以文本块数组下发，并在消息最前插入一条 system 消息。
+		// 同一对话轮内多次调用共享 request_set_id/chat_record_id（对齐客户端一次提问一个任务），
+		// 只有 request_id 每次新生成；无轮级键时保持 request_set_id == request_id 的逐次形态。
 		sid = session
 		if sid == "" {
 			sid = uuid.NewString()
+		}
+		if turnKey != "" {
+			record = qwenworkTurnRequestSetID(turnID)
 		}
 		var systemTexts []string
 		rest := make([]any, 0, len(messages))
@@ -657,7 +612,7 @@ func qwenworkBuildPayload(ed qwenworkEdition, body map[string]any, model Model, 
 			"features": []any{}, "text": last,
 		},
 		"business": map[string]any{"product": "qoder_work", "version": cosyVersion, "type": "agent",
-			"stage": "processing", "id": uuid.NewString(), "name": firstRunes(last, 30), "begin_at": time.Now().UnixMilli()},
+			"stage": "processing", "id": qwenworkTurnRequestSetID(turnID), "name": firstRunes(last, 30), "begin_at": beginAt},
 	}
 	if intl {
 		if v, ok := body["tool_choice"]; ok && v != nil {
@@ -791,7 +746,7 @@ func qwenworkApplyContext(payload map[string]any, config map[string]any, message
 	} else if n, ok := qwenworkInt(def["tokens"]); ok {
 		current = n
 	}
-	need := int64(math.Ceil(float64(qwenworkEstimate(messages, tools)) * 1.15))
+	need := int64(math.Ceil(float64(qwenworkEstimateInput(messages, tools)) * 1.15))
 	if need <= current {
 		return
 	}
@@ -870,6 +825,84 @@ func qwenworkEfforts(row map[string]any) []any {
 		out = append(out, k)
 	}
 	return out
+}
+
+func qwenworkBoolPtr(v bool) *bool { return &v }
+
+// qwenworkStringEfforts 把 []any 形态的档位转成 []string。
+func qwenworkStringEfforts(items []any) []string {
+	var out []string
+	for _, item := range items {
+		if s, ok := item.(string); ok && s != "" {
+			out = append(out, s)
+		}
+	}
+	return out
+}
+
+// qwenworkRowMaxOutput 读取目录声明的最大输出 token（没有则 0）。
+func qwenworkRowMaxOutput(row map[string]any) int64 {
+	for _, key := range []string{"max_output_tokens", "maxOutputTokens"} {
+		if n, ok := qwenworkInt(row[key]); ok && n > 0 {
+			return n
+		}
+	}
+	return 0
+}
+
+// qwenworkRowDefaultEffort 读取目录声明的默认思考档位：thinking_policy.default_level 对应 effort 优先，
+// 其次 thinking_config.effort / default_effort，再次 model_params.reasoning_effort。
+func qwenworkRowDefaultEffort(row map[string]any) string {
+	if policy := object(row["thinking_policy"]); policy != nil {
+		if levels := object(policy["levels"]); levels != nil {
+			if level := qwenworkText(policy, "default_level", "defaultLevel"); level != "" {
+				if spec := object(levels[level]); spec != nil {
+					if effort := qwenworkText(spec, "effort"); effort != "" {
+						return effort
+					}
+				}
+			}
+		}
+	}
+	if tc := object(row["thinking_config"]); tc != nil {
+		if effort := qwenworkText(tc, "effort", "default_effort", "defaultEffort"); effort != "" {
+			return effort
+		}
+		if enabled := object(tc["enabled"]); enabled != nil {
+			if effort := qwenworkText(enabled, "default_effort", "defaultEffort", "default"); effort != "" {
+				return effort
+			}
+		}
+	}
+	if mp := object(row["model_params"]); mp != nil {
+		if effort := qwenworkText(mp, "reasoning_effort", "reasoningEffort"); effort != "" {
+			return effort
+		}
+	}
+	return ""
+}
+
+// qwenworkPriceFactor 把目录里的 price_factor（积分倍率）格式化为面板用的 "x0.1" 形态；0 或缺失返回空。
+func qwenworkPriceFactor(row map[string]any) string {
+	for _, key := range []string{"price_factor", "priceFactor"} {
+		if f, ok := qwenworkFloat(row[key]); ok && f > 0 {
+			return "x" + strconv.FormatFloat(f, 'f', -1, 64)
+		}
+	}
+	return ""
+}
+
+// qwenworkReasoningFlag 读取目录的思考能力声明：显式 is_reasoning 优先，其次 thinking_config/thinking_policy。
+func qwenworkReasoningFlag(row map[string]any) *bool {
+	for _, key := range []string{"is_reasoning", "isReasoning"} {
+		if b, ok := row[key].(bool); ok {
+			return qwenworkBoolPtr(b)
+		}
+	}
+	if object(row["thinking_config"]) != nil || object(row["thinking_policy"]) != nil {
+		return qwenworkBoolPtr(true)
+	}
+	return nil
 }
 
 // qwenworkParseCatalog 解析 qwork 目录；无效条目跳过，全部无效时保留旧清单并报错。
@@ -962,10 +995,23 @@ func qwenworkParseCatalog(root map[string]any) ([]Model, error) {
 		}
 		efforts := qwenworkEfforts(row)
 		native["efforts"] = efforts
+		native["default_effort"] = qwenworkRowDefaultEffort(row)
 		if len(efforts) > 0 {
 			native["supportsReasoningEffort"] = true
 		}
-		models = append(models, Model{ID: id, Name: display, Tools: true, Context: window, Native: native})
+		vision := truthy(row["is_vl"]) || truthy(row["isVl"]) || truthy(row["vision"])
+		models = append(models, Model{
+			ID: id, Name: display, Tools: true, Context: window,
+			MaxOutput:         qwenworkRowMaxOutput(row),
+			SupportsReasoning: qwenworkReasoningFlag(row),
+			Efforts:           qwenworkStringEfforts(efforts),
+			DefaultEffort:     qwenworkRowDefaultEffort(row),
+			Credits:           qwenworkPriceFactor(row),
+			SupportsImages:    vision,
+			Description:       qwenworkText(row, "description"),
+			DescriptionEn:     qwenworkText(row, "description_en", "descriptionEn"),
+			Native:            native,
+		})
 	}
 	if len(models) == 0 && len(rows) > 0 {
 		return nil, &Error{Status: 502, Code: "qwenwork_upstream_error", Message: "千问办公模型目录条目均无效，已保留现有清单"}

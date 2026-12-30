@@ -20,6 +20,9 @@ func Valid(target string) bool {
 
 func WorkBuddy(target string) bool { return target == "workbuddy:cn" || target == "workbuddy:global" }
 
+// QwenWork 千问办公的两个通道（国内版 / 国际版）。
+func QwenWork(target string) bool { return target == "qwenwork:cn" || target == "qwenwork:global" }
+
 // Parse 只识别已注册的平台前缀；原生模型 ID 内部的冒号原样保留。
 func Parse(model string) (target, native string, explicit bool) {
 	for _, t := range All {

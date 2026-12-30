@@ -476,9 +476,9 @@ export function cstDay(nowMs: number): string {
   return new Date(nowMs + 8 * 3600_000).toISOString().slice(0, 10)
 }
 
-/** 平台账号是否支持网关每日签到（当前仅 Trae 国内版开放官方桌面端每日签到接口） */
+/** 平台账号是否支持网关每日签到（Trae 国内版官方桌面端每日签到与千问办公国际版每日免费积分领取） */
 export function supportsProviderCheckin(targets: readonly string[]): boolean {
-  return targets.includes('traework:cn') || targets.includes('traecode:cn')
+  return targets.includes('traework:cn') || targets.includes('traecode:cn') || targets.includes('qwenwork:global')
 }
 
 /** 平台账号是否支持手动领取商汤小浣熊移动端登录 3000 积分奖励 */

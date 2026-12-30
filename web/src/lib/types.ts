@@ -172,6 +172,9 @@ export interface ProviderQuotaSnapshot {
     ends_at?: string
     expires_at?: string
     refresh_at?: string
+    lifecycle?: string
+    period_type?: string
+    source?: string
   }[]
 }
 
@@ -1168,4 +1171,89 @@ export interface DeviceTokenRefreshResp {
   ok: boolean
   error?: string
   status?: DeviceTokenStatus
+}
+
+/** 实时路由（GET /panel/api/live）：在途请求、窗口内最近请求、冷却账号与池子快照 */
+export interface LiveInFlight {
+  request_id: string
+  path: string
+  model?: string
+  target?: string
+  account?: string
+  account_id?: string
+  proxy?: string
+  api_key?: string
+  client_ip?: string
+  user_agent?: string
+  /** 是否流式请求（网关解析请求体后回填） */
+  stream?: boolean
+  started_at: string
+  elapsed_ms: number
+}
+
+export interface LiveRecent {
+  request_id: string
+  ts_ms: number
+  time: string
+  path: string
+  target?: string
+  model?: string
+  account?: string
+  account_id?: string
+  proxy?: string
+  api_key?: string
+  client_ip?: string
+  user_agent?: string
+  status: number
+  ok: boolean
+  outcome: string
+  duration_ms: number
+  ttfb_ms?: number
+  attempts?: number
+  prompt_tokens?: number
+  completion_tokens?: number
+  total_tokens?: number
+  credit?: number
+  credit_known: boolean
+  error?: string
+}
+
+export interface LiveCooldown {
+  kind: 'workbuddy' | 'provider'
+  account_id: string
+  label?: string
+  note?: string
+  until_ms: number
+  reason?: string
+  cool_kind?: string
+  in_flight?: number
+  cool_remaining_sec?: number
+}
+
+export interface LivePoolRow {
+  id: string
+  label?: string
+  note?: string
+  kind: 'workbuddy' | 'provider'
+  realm?: string
+  targets?: string[]
+  in_flight: number
+  ok?: number
+  fail?: number
+  status: string
+  credits?: number
+  credits_total?: number
+  until_ms?: number
+  reason?: string
+  cool_kind?: string
+  error?: string
+}
+
+export interface LiveSnapshot {
+  as_of: number
+  window_s: number
+  in_flight: LiveInFlight[]
+  recent: LiveRecent[]
+  cooldowns: LiveCooldown[]
+  pool: LivePoolRow[]
 }

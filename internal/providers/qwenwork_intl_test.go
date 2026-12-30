@@ -17,6 +17,7 @@ import (
 	"net/http"
 	"net/http/httptest"
 	"net/url"
+	"path/filepath"
 	"strings"
 	"sync/atomic"
 	"testing"
@@ -91,7 +92,7 @@ func TestQwenWorkIntlLogin(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	login, err := manager.StartLogin("qwenwork:global", "")
 	if err != nil {
 		t.Fatal(err)
@@ -156,7 +157,7 @@ func TestQwenWorkIntlChatProtocol(t *testing.T) {
 		fmt.Fprint(w, "data: [DONE]\n\n")
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	model := Model{ID: "Pro", Native: map[string]any{"key": "qwork-advanced", "source": "system", "format": "openai", "max_input_tokens": int64(1000000)}}
 	cred := Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}
 	var frames []map[string]any
@@ -271,14 +272,15 @@ func TestQwenWorkIntlQuota(t *testing.T) {
 			fmt.Fprintf(w, `{"code":0,"data":{"user":{"id":"u1","is_biz":false},"quota":{"user_quota":{"total":500,"used":100,"remaining":400},"exceeded":true,"expires_at":%d},"plan":{"name":"Pro","next_due_date":%d}}}`,
 				time.Now().Add(3*time.Hour).UnixMilli(), time.Now().Add(30*24*time.Hour).UnixMilli())
 		case "/api/v1/adapter/user/wallets":
+			// 官方 account.getUserWallets：国际个人额度查询会读网关钱包接口。
 			walletsHit = true
-			http.NotFound(w, r)
+			fmt.Fprint(w, `{"code":"ok","data":{"active_wallets":{"wallets":[]},"daily_credits":{"total_balance":0},"monthly_credits":{"total_balance":0},"longterm_credits":{"total_balance":0}}}`)
 		default:
 			http.NotFound(w, r)
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	snap, err := adapter.Quota(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"})
 	if err != nil {
 		t.Fatal(err)
@@ -292,8 +294,8 @@ func TestQwenWorkIntlQuota(t *testing.T) {
 	if snap.ExpiresAt.IsZero() {
 		t.Fatal("缺少套餐到期时间")
 	}
-	if walletsHit {
-		t.Fatal("国际不应请求钱包接口")
+	if !walletsHit {
+		t.Fatal("国际个人额度应读取网关钱包接口（account.getUserWallets）")
 	}
 	// 403 on account-context => relogin（官方 openApiJsonRequest 把 401/403 都视为 UNAUTHORIZED）
 	denied := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -301,7 +303,7 @@ func TestQwenWorkIntlQuota(t *testing.T) {
 		fmt.Fprint(w, `{"errorCode":"UNAUTHORIZED"}`)
 	}))
 	defer denied.Close()
-	adapter2 := &QwenWork{HTTP: denied.Client(), Base: denied.URL}
+	adapter2 := &QwenWork{HTTP: denied.Client(), Base: denied.URL, Site: denied.URL}
 	_, err = adapter2.Quota(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"})
 	var upstreamErr *Error
 	if !errors.As(err, &upstreamErr) || upstreamErr.Code != "qwenwork_auth_expired" || upstreamErr.Status != 401 {
@@ -324,7 +326,7 @@ func TestQwenWorkIntlRefresh(t *testing.T) {
 		fmt.Fprint(w, `{"code":0,"data":{"device_token":"a2","refresh_token":"r2","user_id":"u1","expires_in":3600}}`)
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	personal, err := adapter.Refresh(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "a1", RefreshToken: "rt|u1|m1", MachineID: "m1", ExpiresAt: time.Now().Add(-time.Minute).Unix()})
 	if err != nil {
 		t.Fatal(err)
@@ -354,12 +356,18 @@ func TestQwenWorkMaasCatalogAndMerge(t *testing.T) {
 	payload := map[string]any{
 		"schema_version": 2,
 		"catalog": []any{
-			map[string]any{"key": "qwen3.8-flash", "enable": true, "format": "openai/chat-completions", "is_reasoning": true, "is_vl": true, "max_input_tokens": 1000000, "harness": "oc",
+			map[string]any{"key": "qwen3.8-flash", "enable": true, "format": "openai/chat-completions", "is_reasoning": true, "is_vl": true, "max_input_tokens": 1000000, "harness": "oc", "price_factor": 0.1,
 				"i18n":            map[string]any{"display_name": map[string]any{"en": "Standard", "zh": "标准"}},
 				"context_config":  map[string]any{"1M": map[string]any{"token_count": 1000000, "is_default": true}},
 				"thinking_config": map[string]any{"enabled": map[string]any{"efforts": map[string]any{"low": map[string]any{}, "high": map[string]any{}}}}},
 			map[string]any{"key": "qwen3.8-flash", "enable": true, "format": "openai/chat-completions", "i18n": map[string]any{"display_name": map[string]any{"en": "Qwen3.8-Flash"}}},
-			map[string]any{"key": "qwen4-max", "enable": true, "format": "anthropic/messages", "i18n": map[string]any{"display_name": map[string]any{"en": "Qwen4-Max"}}},
+			map[string]any{"key": "qwen4-max", "enable": true, "format": "anthropic/messages", "is_reasoning": true, "is_vl": true, "price_factor": 1.4,
+				"i18n":            map[string]any{"display_name": map[string]any{"en": "Qwen4-Max"}, "description": map[string]any{"en": "Most capable", "zh": "最强"}},
+				"thinking_config": map[string]any{"effort": "high"}, "model_params": map[string]any{"reasoning_effort": "high"},
+				"badges": []any{map[string]any{"kind": "promotion", "labels": map[string]any{"en": "Now Live", "zh": "首发上线"}}}},
+			map[string]any{"key": "minimax-m4", "enable": true, "format": "openai/chat-completions", "is_reasoning": true, "price_factor": 0.72,
+				"thinking_policy": map[string]any{"default_level": "auto", "levels": map[string]any{
+					"auto": map[string]any{"effort": "low"}, "high": map[string]any{"effort": "high"}, "low": map[string]any{"effort": "low"}}}},
 			map[string]any{"key": "resp-model", "enable": true, "format": "openai/responses", "display_name": "Resp"},
 			map[string]any{"key": "off-model", "enable": false, "format": "openai/chat-completions", "display_name": "Off"},
 		},
@@ -368,7 +376,7 @@ func TestQwenWorkMaasCatalogAndMerge(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(models) != 2 {
+	if len(models) != 3 {
 		t.Fatalf("MaaS 目录条目数异常: %d (%+v)", len(models), models)
 	}
 	first := models[0]
@@ -382,13 +390,27 @@ func TestQwenWorkMaasCatalogAndMerge(t *testing.T) {
 	if len(efforts) != 2 || efforts[0] != "high" || efforts[1] != "low" {
 		t.Fatalf("MaaS 思考档位异常: %v", first.Native["efforts"])
 	}
+	if first.SupportsReasoning == nil || !*first.SupportsReasoning || len(first.Efforts) != 2 || first.Efforts[0] != "high" ||
+		first.Credits != "x0.1" || !first.SupportsImages || first.MaxOutput != 0 {
+		t.Fatalf("MaaS 顶层模型元数据异常: %+v", first)
+	}
 	if models[1].ID != "qwen4-max" || models[1].Native["format"] != "anthropic/messages" {
 		t.Fatalf("anthropic 格式模型应保留: %+v", models[1])
+	}
+	if qwen4 := models[1]; qwen4.SupportsReasoning == nil || !*qwen4.SupportsReasoning || qwen4.DefaultEffort != "high" ||
+		len(qwen4.Efforts) != 1 || qwen4.Efforts[0] != "high" || qwen4.Credits != "x1.4" ||
+		qwen4.Description != "最强" || qwen4.DescriptionEn != "Most capable" ||
+		qwen4.PromoLabel != "首发上线" || qwen4.PromoLabelEn != "Now Live" || !qwen4.SupportsImages {
+		t.Fatalf("MaaS 推理档位/说明/营销标签异常: %+v", qwen4)
+	}
+	if m4 := models[2]; m4.ID != "minimax-m4" || m4.DefaultEffort != "low" || len(m4.Efforts) != 2 ||
+		m4.Efforts[0] != "low" || m4.Efforts[1] != "high" || m4.Credits != "x0.72" {
+		t.Fatalf("thinking_policy 档位映射异常: %+v", m4)
 	}
 	// 合并去重：qwork 的 id/upstreamKey 优先。
 	qwork := []Model{{ID: "qwen3.8-flash", Name: "Qwork", Native: map[string]any{"key": "qwork-flash"}}}
 	merged := qwenworkMergeModels(qwork, models)
-	if len(merged) != 2 || merged[0].Name != "Qwork" || merged[1].ID != "qwen4-max" {
+	if len(merged) != 3 || merged[0].Name != "Qwork" || merged[1].ID != "qwen4-max" {
 		t.Fatalf("合并去重异常: %+v", merged)
 	}
 }
@@ -405,8 +427,8 @@ func TestQwenWorkMaasChat(t *testing.T) {
 			}
 			var body map[string]any
 			_ = json.NewDecoder(r.Body).Decode(&body)
-			if body["session_id"] != "conv-1" {
-				t.Errorf("签发应携带会话编号: %v", body)
+			if _, ok := body["session_id"]; ok {
+				t.Errorf("非 UUID 会话键不应携带 session_id: %v", body)
 			}
 			fmt.Fprintf(w, `{"code":0,"data":{"access_token":"maas-tok","base_url":"https://api1.qwenwork.ai","session_id":"conv-1","expires_at_ms":%d,"ttl_ms":7200000}}`, time.Now().Add(2*time.Hour).UnixMilli())
 		case "/v1/chat/completions":
@@ -421,7 +443,7 @@ func TestQwenWorkMaasChat(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	model := Model{ID: "glm-5.3", Native: map[string]any{"key": "glm-5.3", "channel": "maas", "format": "openai/chat-completions"}}
 	var frames []map[string]any
 	err := adapter.Chat(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}, model,
@@ -479,7 +501,7 @@ func TestQwenWorkMaasAnthropicFormat(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	model := Model{ID: "qwen4-max", Native: map[string]any{"key": "qwen4-max", "channel": "maas", "format": "anthropic/messages"}}
 	var frames []map[string]any
 	err := adapter.Chat(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}, model,
@@ -536,7 +558,7 @@ func TestQwenWorkIntlEnterpriseQuota(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	uid := qwenworkAccountUID(qwenworkIntl, "u1", "org-1", "team-1", "")
 	cred := Credential{UID: uid, IsBiz: true, Organization: "org-1", Team: "team-1", AccessToken: "tok", MachineID: "m1"}
 	snap, err := adapter.Quota(context.Background(), "qwenwork:global", cred)
@@ -589,7 +611,7 @@ func TestQwenWorkIntlEnterpriseQuotaErrors(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	snap, err := adapter.Quota(context.Background(), "qwenwork:global", cred)
 	if err != nil || snap.Balance == nil || *snap.Balance != 9 || !snap.RefreshAt.IsZero() {
 		t.Fatalf("重置接口非致命失败处理异常: %+v %v", snap, err)
@@ -604,7 +626,7 @@ func TestQwenWorkIntlEnterpriseQuotaErrors(t *testing.T) {
 		fmt.Fprint(w, `{"code":"authentication_required"}`)
 	}))
 	defer unauthorized.Close()
-	adapter2 := &QwenWork{HTTP: unauthorized.Client(), Base: unauthorized.URL}
+	adapter2 := &QwenWork{HTTP: unauthorized.Client(), Base: unauthorized.URL, Site: unauthorized.URL}
 	_, err = adapter2.Quota(context.Background(), "qwenwork:global", cred)
 	var upstreamErr *Error
 	if !errors.As(err, &upstreamErr) || upstreamErr.Status != 401 || upstreamErr.Code != "qwenwork_auth_expired" {
@@ -620,7 +642,7 @@ func TestQwenWorkIntlEnterpriseQuotaErrors(t *testing.T) {
 		fmt.Fprint(w, `{"code":"forbidden"}`)
 	}))
 	defer forbidden.Close()
-	adapterForbidden := &QwenWork{HTTP: forbidden.Client(), Base: forbidden.URL}
+	adapterForbidden := &QwenWork{HTTP: forbidden.Client(), Base: forbidden.URL, Site: forbidden.URL}
 	_, err = adapterForbidden.Quota(context.Background(), "qwenwork:global", cred)
 	if !errors.As(err, &upstreamErr) || upstreamErr.Status != 401 || upstreamErr.Code != "qwenwork_auth_expired" {
 		t.Fatalf("重置接口 403 应映射为登录失效: %v", err)
@@ -630,7 +652,7 @@ func TestQwenWorkIntlEnterpriseQuotaErrors(t *testing.T) {
 		fmt.Fprint(w, `{"user_id":"u1","is_quota_exceeded":true}`)
 	}))
 	defer malformed.Close()
-	adapter3 := &QwenWork{HTTP: malformed.Client(), Base: malformed.URL}
+	adapter3 := &QwenWork{HTTP: malformed.Client(), Base: malformed.URL, Site: malformed.URL}
 	if _, err := adapter3.Quota(context.Background(), "qwenwork:global", cred); err == nil {
 		t.Fatal("缺少 user_quota 应报错")
 	}
@@ -639,7 +661,7 @@ func TestQwenWorkIntlEnterpriseQuotaErrors(t *testing.T) {
 		fmt.Fprint(w, `{"user_id":"other","user_quota":{"total":10,"used":1,"remaining":9}}`)
 	}))
 	defer mismatch.Close()
-	adapter4 := &QwenWork{HTTP: mismatch.Client(), Base: mismatch.URL}
+	adapter4 := &QwenWork{HTTP: mismatch.Client(), Base: mismatch.URL, Site: mismatch.URL}
 	_, err = adapter4.Quota(context.Background(), "qwenwork:global", cred)
 	var conflict *Error
 	if !errors.As(err, &conflict) || conflict.Status != 409 {
@@ -702,7 +724,7 @@ func TestQwenWorkIntlPollTransientRetry(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	login, err := manager.StartLogin("qwenwork:global", "")
 	if err != nil {
 		t.Fatal(err)
@@ -753,7 +775,7 @@ func TestQwenWorkIntlPollNoRetryWhenFailed(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+			manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 			login, err := manager.StartLogin("qwenwork:global", "")
 			if err != nil {
 				t.Fatal(err)
@@ -781,7 +803,7 @@ func TestQwenWorkIntlPollBindingMismatch(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	login, err := manager.StartLogin("qwenwork:global", "")
 	if err != nil {
 		t.Fatal(err)
@@ -816,7 +838,7 @@ func TestQwenWorkIntlStateQuery(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	cred := Credential{UID: "u1", AccessToken: "tok", MachineID: "m1", RefreshToken: "rt"}
 	if _, err := adapter.user(context.Background(), "qwenwork:global", cred); err != nil {
 		t.Fatal(err)
@@ -875,7 +897,7 @@ func TestQwenWorkIntlSessionPolicyAndMachine(t *testing.T) {
 		}
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	model := Model{ID: "Pro", Native: map[string]any{"key": "qwork-advanced", "source": "system", "format": "openai", "max_input_tokens": int64(1000000)}}
 	cred := Credential{UID: "u1", AccessToken: "tok", MachineID: "m1", MachineCode: "mc-9", MachineHostname: "workstation-01", MachineToken: "mt-9", MachineType: "9"}
 	run := func() {
@@ -911,7 +933,7 @@ func TestQwenWorkIntlUserDataPolicy(t *testing.T) {
 		fmt.Fprint(w, `{"code":0,"data":{"user":{"id":"u1","name":"N","email":"e@example.com","is_biz":false,"organization_tags":["Alibaba","Beta"]},"data_sharing":{"mode":"shared"}}}`)
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	c, err := adapter.user(context.Background(), "qwenwork:global", Credential{AccessToken: "tok", MachineID: "m1"})
 	if err != nil {
 		t.Fatal(err)
@@ -937,7 +959,7 @@ func TestQwenWorkIntlEnterpriseDataSharing(t *testing.T) {
 		fmt.Fprint(w, `{"data":{"data-sharing-mode":{"mode":"private"}}}`)
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
 	if mode := adapter.qwenworkEnterpriseDataSharing(context.Background(), qwenworkIntl, Credential{AccessToken: "tok"}); mode != "private" {
 		t.Fatalf("企业数据共享模式解析异常: %q", mode)
 	}
@@ -1055,7 +1077,7 @@ func TestQwenWorkStateProxyIP(t *testing.T) {
 		fmt.Fprint(w, `{"code":0,"data":{"user":{"id":"u1","is_biz":false},"quota":{"total":10,"used":1,"remaining":9}}}`)
 	}))
 	defer backend.Close()
-	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, ProxyExit: func(_ context.Context, id string) string {
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL, ProxyExit: func(_ context.Context, id string) string {
 		if id == "proxy-x" {
 			return "203.0.113.7"
 		}
@@ -1075,5 +1097,81 @@ func TestQwenWorkStateProxyIP(t *testing.T) {
 	}
 	if payload["ip"] != "203.0.113.7" {
 		t.Fatalf("state.ip 应为代理出口 IP: %s", raw)
+	}
+}
+
+func TestQwenWorkMaasSessionIDUUID(t *testing.T) {
+	for _, tc := range []struct {
+		name         string
+		conversation string
+		wantID       string
+	}{
+		{"标准 UUID 透传", "11111111-2222-3333-4444-555555555555", "11111111-2222-3333-4444-555555555555"},
+		{"无连字符 UUID 规范化", "11111111222233334444555555555555", "11111111-2222-3333-4444-555555555555"},
+		{"非 UUID 不发送", "sess-not-uuid", ""},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			var got map[string]any
+			backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.URL.Path != "/api/desktop-sessions" {
+					http.NotFound(w, r)
+					return
+				}
+				_ = json.NewDecoder(r.Body).Decode(&got)
+				sid := "server-assigned"
+				if v, ok := got["session_id"].(string); ok {
+					sid = v
+				}
+				fmt.Fprintf(w, `{"code":0,"data":{"access_token":"maas-tok","base_url":"https://api1.qwenwork.ai","session_id":%q,"expires_at_ms":%d,"ttl_ms":7200000}}`, sid, time.Now().Add(2*time.Hour).UnixMilli())
+			}))
+			defer backend.Close()
+			adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
+			if _, err := adapter.qwenworkMaasSession(context.Background(), Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}, true, tc.conversation); err != nil {
+				t.Fatal(err)
+			}
+			sid, _ := got["session_id"].(string)
+			if sid != tc.wantID {
+				t.Fatalf("session_id=%q, want %q (body=%v)", sid, tc.wantID, got)
+			}
+		})
+	}
+}
+
+type catalogAdapter struct {
+	*fakeAdapter
+	models []Model
+}
+
+func (a *catalogAdapter) Models(context.Context, string, Credential) ([]Model, error) {
+	return a.models, nil
+}
+
+func TestCatalogDetailsCarriesModelMetadata(t *testing.T) {
+	m, _ := testManager(t, filepath.Join(t.TempDir(), "providers.json"))
+	yes := true
+	m.adapters["qwenwork"] = &catalogAdapter{fakeAdapter: &fakeAdapter{}, models: []Model{{
+		ID: "deepseek-flash", Name: "DeepSeek-V4.1-Flash", Tools: true, Context: 1000000,
+		SupportsReasoning: &yes, Efforts: []string{"high"}, DefaultEffort: "high",
+		Credits: "x0.2", SupportsImages: true, Description: "说明", DescriptionEn: "Desc",
+		PromoLabel: "首发上线", PromoLabelEn: "Now Live",
+	}}}
+	if _, err := m.Import(context.Background(), AccountInput{Target: "qwenwork:global", Credential: Credential{UID: "u1", AccessToken: "tok", MachineID: "m1", ExpiresAt: time.Now().Add(time.Hour).Unix()}}); err != nil {
+		t.Fatal(err)
+	}
+	out, _ := m.CatalogDetails(context.Background(), nil, true)
+	if len(out) != 1 {
+		t.Fatalf("目录条目异常: %v", out)
+	}
+	e := out[0]
+	if e["id"] != "qwenwork:global:deepseek-flash" || e["credits"] != "x0.2" || e["supports_images"] != true ||
+		e["description"] != "说明" || e["description_en"] != "Desc" || e["promo_label"] != "首发上线" || e["promo_label_en"] != "Now Live" ||
+		e["supports_reasoning"] != true || e["reasoning_default_effort"] != "high" {
+		t.Fatalf("目录元数据缺失: %v", e)
+	}
+	if efforts, _ := e["reasoning_supported_efforts"].([]string); len(efforts) != 1 || efforts[0] != "high" {
+		t.Fatalf("思考档位异常: %v", e["reasoning_supported_efforts"])
+	}
+	if mods, _ := e["modalities"].(map[string][]string); len(mods["input"]) != 2 || mods["input"][1] != "image" {
+		t.Fatalf("视觉模态异常: %v", e["modalities"])
 	}
 }

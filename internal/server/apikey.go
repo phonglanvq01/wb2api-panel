@@ -97,6 +97,7 @@ func (h *Handler) withKeyAuth(format sdktranslator.Format, xAPIKey bool, next ht
 		}
 		if tr := requestTraceFrom(r); tr != nil {
 			tr.apiKey = p.label()
+			h.syncActiveTrace(tr)
 		}
 		next(w, r.WithContext(context.WithValue(r.Context(), principalKey{}, p)))
 	}

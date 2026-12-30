@@ -20,6 +20,18 @@ type requestMeter struct {
 }
 
 func (m *requestMeter) observe(u map[string]any) error {
+	if strings.HasPrefix(m.target, "qwenwork:") {
+		// 千问办公国际 MaaS 对话流只带 token 用量；单轮扣费由适配器回查按轮账单后以内部 usage 帧上报。
+		if value, exists := u["credits"]; exists {
+			v, ok := value.(float64)
+			if !ok || math.IsNaN(v) || math.IsInf(v, 0) || v < 0 {
+				return fmt.Errorf("usage.credits 必须为有限非负数")
+			}
+			v = usage.NormalizeCredit(v)
+			m.credits = &v
+		}
+		return nil
+	}
 	if !strings.HasPrefix(m.target, "qoder:") && m.target != "traework:cn" {
 		return nil // Trae Code 的 llm_utils_chat 单次扣费字段尚未确认。
 	}

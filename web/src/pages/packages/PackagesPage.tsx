@@ -6,7 +6,8 @@
 // 数据逐账号实时查上游（慢），与账号池页的到期提醒共用一份缓存：第一次进来自动查，之后切回来直接用缓存
 // 并标出数据年龄，点「刷新」才实时查（同上游 8391a05）。
 import { memo, useCallback, useEffect, useMemo, useRef, useState, type RefObject } from 'react'
-import { Accordion, Button, Card, Chip, Label, ListBox, Select, Surface, Table } from '@heroui/react'
+import { Accordion, Button, Card, Label, ListBox, Select, Surface, Table } from '@heroui/react'
+import { useQueryClient } from '@tanstack/react-query'
 import { useReducedMotion } from 'motion/react'
 import { Bar, BarChart, ResponsiveContainer, Tooltip, XAxis, YAxis } from 'recharts'
 import { ChevronDown } from '@gravity-ui/icons'
@@ -19,16 +20,17 @@ import {
   pkDetailLimitValue, pkExpiryDateTime, pkExpiryText, pkSourceKey, PK_SORT_OPTIONS, summarizeCreditDays, summarizePackagesByRealm, VIZ_OTHER, type CreditDayRow,
   type PkSortMode,
 } from '../../lib/packages'
-import { useAccountNames, useConfig, useOverview, usePackages, useProviders } from '../../lib/queries'
+import { post } from '../../lib/api'
+import { qwenworkExpiryAccount } from '../../lib/providerQuota'
+import { qk as queryKeys, useAccountNames, useConfig, useOverview, usePackages, useProviders } from '../../lib/queries'
 import { DETAIL_PAGE_SIZES } from '../../lib/pagination'
-import { targetName } from '../../lib/targets'
 import type { CreditPackage, PackageAccount } from '../../lib/types'
 import { ChartTooltipCard, ChartTooltipPortal, ChartTooltipRow } from '../../components/ChartTooltip'
 import { BusyButton, Empty, Loaded } from '../../components/Feedback'
 import { Hint } from '../../components/Hint'
 import { Pagination } from '../../components/Pagination'
 import { Panel } from '../../components/Panel'
-import { ProviderQuota } from '../../components/ProviderQuota'
+import { QwenWorkExpiryDistribution } from '../../components/QwenWorkExpiry'
 
 const OTHER_SERIES_KEY = '__other__'
 const CHART_MAX_INDIVIDUAL_SERIES = 12
@@ -39,7 +41,6 @@ export function PackagesPage() {
   const query = usePackages()
   const providers = useProviders()
   const overview = useOverview()
-  const providersFirst = overview.data?.total === 0
   const cfg = useConfig()
   const limit = pkDetailLimit(cfg.data?.config)
   const names = useAccountNames()
@@ -84,36 +85,22 @@ export function PackagesPage() {
   const [sortMode, setSortMode] = useStoredChoice<PkSortMode>('wb2api.pkSort', PK_SORT_OPTIONS.map((o) => o.id), 'end_asc')
   const activeProviders = useMemo(() => (providers.data?.accounts ?? []).filter((a) => !a.disabled), [providers.data])
   const providerDisabled = (providers.data?.accounts.length ?? 0) - activeProviders.length
-  const quotas = usePagedList(activeProviders, 'wb2api.providerQuotaPageSize', '', DETAIL_PAGE_SIZES)
-  const quotaPanel = providers.data?.accounts.length || providers.isError ? (
-    <Panel
-      title="Trae / Qoder / 商汤小浣熊 / 千问办公 账号额度"
-      desc={
-        '各账号独立展示官方余额、已用额度与原单位；仅展示未停止派发的账号' +
-        (providerDisabled > 0 ? `（不含 ${providerDisabled} 个已停止派发）` : '') +
-        '，首次查看每页时自动查询该页额度，之后点「刷新额度」更新。'
-      }
-    >
-      <Loaded query={providers} rows={2}>{() => {
-        if (!activeProviders.length) return <Empty title={providerDisabled > 0 ? '没有未停止派发的账号' : '没有账号'} />
-        return (<>
-          <div className="grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
-            {quotas.items.map((a) => <Surface key={a.account_id} variant="secondary" className="flex flex-col gap-2 rounded-2xl p-3.5">
-              <div className="flex flex-wrap items-center gap-1.5">
-                <span className="text-sm font-medium">{a.name}</span>
-                {a.targets.map((t) => <Chip key={t} size="sm" variant="soft">{targetName(t)}</Chip>)}
-              </div>
-              <ProviderQuota account={a} />
-            </Surface>)}
-          </div>
-          <Pagination {...quotas.controls} label="个平台账号" />
-        </>)
-      }}</Loaded>
-    </Panel>
-  ) : null
+  const qwenAccounts = useMemo(() => activeProviders.filter((a) => a.targets.some((t) => t.startsWith('qwenwork:'))), [activeProviders])
+  const qwenNow = useNow(60_000)
+  const qwenList = useMemo(() => qwenAccounts.map((a) => qwenworkExpiryAccount(a, qwenNow)), [qwenAccounts, qwenNow])
+  const queryClient = useQueryClient()
+  const [refreshingQwen, setRefreshingQwen] = useState(false)
+  const refreshQwenQuota = async () => {
+    setRefreshingQwen(true)
+    try {
+      await Promise.all(qwenAccounts.map((a) => post(`providers/accounts/${a.account_id}/quota`, { force: true }).catch(() => undefined)))
+      await queryClient.invalidateQueries({ queryKey: queryKeys.providers })
+    } finally {
+      setRefreshingQwen(false)
+    }
+  }
   return (
     <>
-      {providersFirst && quotaPanel}
       {query.data && realmStats.hasBoth && (
         <Card aria-label="国内版与国际版额度分开统计" className="px-4 py-2.5">
           <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
@@ -157,6 +144,23 @@ export function PackagesPage() {
       <Panel title={providers.data?.accounts.length ? 'WorkBuddy 积分到期分布' : '积分到期分布'} desc="按批次到期日聚合，颜色区分账号（仅统计未禁用账号；左轴标红 ≤3 天、标橙 4–7 天）">
         <Loaded query={query} rows={4}>{() => <ExpiryDistribution list={filteredList} disabledCount={disabledCount} now={query.dataUpdatedAt} />}</Loaded>
       </Panel>
+      {qwenAccounts.length > 0 && (
+        <Panel
+          title="千问办公 积分到期分布"
+          desc={
+            '按钱包到期时间（剩余天数）聚合，颜色区分账号；仅统计未禁用账号' +
+            (providerDisabled > 0 ? `（不含 ${providerDisabled} 个已停止派发）` : '') +
+            '，数据来自各账号最近一次官方额度查询的钱包明细（daily_refresh / user_registration 等），负数与非正余额、无到期时间的钱包不进图。'
+          }
+          actions={
+            <BusyButton size="sm" variant="secondary" busy={refreshingQwen} onPress={() => void refreshQwenQuota()}>
+              刷新额度
+            </BusyButton>
+          }
+        >
+          <QwenWorkExpiryDistribution list={qwenList} now={qwenNow} disabledCount={providerDisabled} />
+        </Panel>
+      )}
       <Panel
         title="账号对比"
         desc={query.data ? <CompareAgeDesc count={filteredList.length} disabledCount={disabledCount} updatedAt={query.dataUpdatedAt} /> : '逐账号向上游实时查询'}
@@ -187,7 +191,6 @@ export function PackagesPage() {
       >
         <Loaded query={query} rows={3}>{() => <Compare realm={activeRealm} list={filteredList} disabledCount={disabledCount} now={query.dataUpdatedAt} />}</Loaded>
       </Panel>
-      {!providersFirst && quotaPanel}
       {query.data && detailList.length > 0 && (
         <>
           {pagedDetails.items.map((a) => <Detail key={a.uid} a={a} limit={limit} sortMode={sortMode} colorOf={colorOf} />)}

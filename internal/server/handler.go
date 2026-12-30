@@ -225,6 +225,9 @@ func (h *Handler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		obs := &responseObserver{ResponseWriter: w}
 		w.Header().Set("X-Request-Id", trace.id)
 		h.cfg.RequestLog.Begin()
+		h.cfg.RequestLog.BeginRequest(reqlog.ActiveRequest{
+			RequestID: trace.id, Path: trace.path, ClientIP: trace.clientIP, UserAgent: trace.userAgent, StartedAt: trace.start,
+		})
 		defer func() {
 			status := obs.status
 			if status == 0 && trace.stat != nil && trace.stat.status != 0 {
@@ -373,6 +376,12 @@ const (
 func (h *Handler) models(w http.ResponseWriter, r *http.Request) {
 	data, metaHints := h.modelListWithHints()
 	data = append(data, h.cfg.Providers.Catalog(r.Context(), func(target string, groups []string) bool { return h.targetAllowed(r.Context(), target, groups, true) })...)
+	if !h.loadLive().QwenWorkEnabled {
+		data = slices.DeleteFunc(data, func(m map[string]any) bool {
+			id, _ := m["id"].(string)
+			return strings.HasPrefix(id, "qwenwork:")
+		})
+	}
 	// 目录可能需要等待上游；返回前重新读取密钥，按当前权限过滤。
 	key := principalFrom(r.Context()).key
 	if key != nil {
@@ -1616,6 +1625,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 			// 跨域选号：日志与请求记录写实际服务的域，看得出这次落在国内版还是国际版
 			st.model = acct.Realm() + ":" + bareModel
 		}
+		h.syncActiveTrace(requestTraceFrom(r))
 		tried[acct.UID] = true
 		if !h.workbuddyAccountAllowed(r.Context(), acct.UID, bareModel) {
 			continue

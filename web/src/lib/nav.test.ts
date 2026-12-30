@@ -6,11 +6,11 @@ import { describe, expect, it } from 'vitest'
 import { ALL_NAV_ITEMS, filterCommandItems, NAV_GROUPS } from './nav'
 
 describe('NAV_GROUPS / ALL_NAV_ITEMS', () => {
-  it('覆盖面板全部 11 个页面且路由与图标唯一', () => {
+  it('覆盖面板全部 12 个页面且路由与图标唯一', () => {
     expect(NAV_GROUPS.length).toBe(3)
-    expect(ALL_NAV_ITEMS.length).toBe(11)
-    expect(new Set(ALL_NAV_ITEMS.map((i) => i.to)).size).toBe(11)
-    expect(new Set(ALL_NAV_ITEMS.map((i) => i.icon)).size).toBe(11)
+    expect(ALL_NAV_ITEMS.length).toBe(12)
+    expect(new Set(ALL_NAV_ITEMS.map((i) => i.to)).size).toBe(12)
+    expect(new Set(ALL_NAV_ITEMS.map((i) => i.icon)).size).toBe(12)
   })
 })
 

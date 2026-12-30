@@ -15,7 +15,7 @@ import { rangeKey, rangeQuery, type TimeRange } from './timerange'
 import { SEEN_VERSION_KEY, readStored, updateBusy } from './update'
 import type {
   AnnouncementsResp, CompensationResp, ConfigResp, CreditLogResp, DeviceTokenStatus, GroupsResp, KeysResp, LogArchiveResp, LogEntry, LogStorage, Model, Overview, PackageAccount, ProbesResp, ProxiesResp, QueueState,
-  ProviderAccount, ProviderQuotaStatus, ProvidersResp, RequestEvent, RequestMetrics, Task, UsageResp, VersionResp, VoucherAccount,
+  LiveSnapshot, ProviderAccount, ProviderQuotaStatus, ProvidersResp, RequestEvent, RequestMetrics, Task, UsageResp, VersionResp, VoucherAccount,
 } from './types'
 
 export const queryClient = new QueryClient({
@@ -41,6 +41,7 @@ export const qk = {
   creditLog: (range: TimeRange, uid: string, source: string, limit: number) => ['credit_log', rangeKey(range), uid, source, limit] as const,
   requests: (range: TimeRange, limit: number) => ['request_metrics', rangeKey(range), limit] as const,
   recentRequests: ['request_metrics', 'recent'] as const,
+  live: (windowS: number) => ['live_routing', windowS] as const,
   models: ['models'] as const,
   probes: ['model_probes'] as const,
   usage: (range: TimeRange, key: string, target = '') => ['usage', rangeKey(range), key, target] as const,
@@ -215,6 +216,16 @@ export function useRequestMetrics(live: boolean, range: TimeRange, limit: number
       }
     },
     refetchInterval: live ? 5000 : false,
+    placeholderData: keepPreviousData,
+  })
+}
+
+/** 实时路由：在途请求 + 窗口内完成的请求 + 冷却账号 + 池子状态，2 秒一刷（暂停时由页面控制）。 */
+export function useLiveRouting(windowS: number, polling: boolean) {
+  return useQuery({
+    queryKey: qk.live(windowS),
+    queryFn: () => api<LiveSnapshot>(`live?window=${windowS}`),
+    refetchInterval: polling ? 2000 : false,
     placeholderData: keepPreviousData,
   })
 }

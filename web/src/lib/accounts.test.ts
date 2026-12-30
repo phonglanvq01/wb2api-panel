@@ -373,11 +373,13 @@ describe('batchSummary', () => {
 })
 
 describe('providerCheckin', () => {
-  it('按北京时间切日、仅识别 Trae 国内目标并汇总签到文案', () => {
+  it('按北京时间切日、识别 Trae 国内与千问办公国际目标并汇总签到文案', () => {
     const crossUtcDay = Date.parse('2026-12-02T17:30:00Z') // 北京时间 2026-12-03 01:30
     expect(cstDay(crossUtcDay)).toBe('2026-12-03')
     expect(supportsProviderCheckin(['traework:cn'])).toBe(true)
     expect(supportsProviderCheckin(['traecode:cn'])).toBe(true)
+    expect(supportsProviderCheckin(['qwenwork:global'])).toBe(true)
+    expect(supportsProviderCheckin(['qwenwork:cn'])).toBe(false)
     expect(supportsProviderCheckin(['qoder:cn', 'qoder:global'])).toBe(false)
 
     expect(providerCheckinDoneToday({ checked_at: '2026-12-02T17:30:00Z', day: '2026-12-03', status: 'claimed', credits: 100 }, crossUtcDay)).toBe(true)

@@ -255,6 +255,12 @@ func TestQwenWorkModelsAndChat(t *testing.T) {
 	if len(efforts) != 2 || efforts[0] != "high" || efforts[1] != "low" {
 		t.Fatalf("思考档位未按目录声明排序: %v", pro.Native["efforts"])
 	}
+	if pro.SupportsReasoning == nil || !*pro.SupportsReasoning || len(pro.Efforts) != 2 || pro.Efforts[0] != "high" || pro.Efforts[1] != "low" {
+		t.Fatalf("qwork 顶层思考元数据异常: %+v", pro)
+	}
+	if models[1].SupportsReasoning != nil || len(models[1].Efforts) != 0 {
+		t.Fatalf("未声明 is_reasoning 且无 thinking_config 时不应臆断思考能力: %+v", models[1])
+	}
 	if models[1].Native["permissionKnown"] != true || models[1].Native["accountEnabled"] != false {
 		t.Fatalf("禁用模型权限标记异常: %v", models[1].Native)
 	}
@@ -566,4 +572,40 @@ func TestNormalizeQwenWorkCredential(t *testing.T) {
 	if biz.UID != qwenworkAccountUID(qwenworkCN, "u1", "org", "team", "") || !strings.Contains(biz.UID, "-biz-") {
 		t.Fatalf("企业身份未派生额度池后缀: %+v", biz)
 	}
+}
+
+// 千问办公总开关（qwenwork.enabled=false）：Execute / Quota / Models / Checkin / 登录全部直接拒绝，不出站。
+func TestQwenWorkTargetDisabled(t *testing.T) {
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		t.Errorf("关闭千问办公后不应有任何上游请求: %s %s", r.Method, r.URL.Path)
+		http.NotFound(w, r)
+	}))
+	defer backend.Close()
+	path := filepath.Join(t.TempDir(), "providers.json")
+	manager, err := Open(path, backend.Client())
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.adapters["qwenwork"] = &QwenWork{HTTP: backend.Client(), Base: backend.URL}
+	id, err := manager.Import(context.Background(), AccountInput{Target: "qwenwork:global", Credential: Credential{UID: "u1", AccessToken: "tok", MachineID: "m1", ExpiresAt: time.Now().Add(time.Hour).Unix()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	manager.SetTargetDisabled(func(target string) bool { return strings.HasPrefix(target, "qwenwork:") })
+	if _, err := manager.Execute(context.Background(), Request{Target: "qwenwork:global", Model: "m", Body: []byte(`{"model":"m","messages":[{"role":"user","content":"hi"}]}`)}, func(map[string]any) error { return nil }); !errors.Is(err, ErrQwenWorkDisabled) {
+		t.Fatalf("Execute 应被总开关拒绝: %v", err)
+	}
+	if _, err := manager.Quota(context.Background(), id, true); !errors.Is(err, ErrQwenWorkDisabled) {
+		t.Fatalf("Quota 应被总开关拒绝: %v", err)
+	}
+	if _, err := manager.Models(context.Background(), id, "qwenwork:global", true); !errors.Is(err, ErrQwenWorkDisabled) {
+		t.Fatalf("Models 应被总开关拒绝: %v", err)
+	}
+	if _, err := manager.Checkin(context.Background(), id); !errors.Is(err, ErrQwenWorkDisabled) {
+		t.Fatalf("Checkin 应被总开关拒绝: %v", err)
+	}
+	if _, err := manager.StartLoginWithMode("qwenwork:global", "", "", ""); !errors.Is(err, ErrQwenWorkDisabled) {
+		t.Fatalf("登录应被总开关拒绝: %v", err)
+	}
+	manager.RunCheckin(context.Background(), true)
 }
