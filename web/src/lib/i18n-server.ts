@@ -1350,6 +1350,8 @@ export const SERVER_TEMPLATES: [string, string][] = [
   ["签到失败：%v", "check-in failed: {0}"],
 
   ["（%s）", " ({0})"],
+  ["换了模型（上一轮是 %s）", "Switched model (previous was {0})"],
+  ["换了号（上一轮在 %s），部分模型按号缓存", "Switched account (previous round on {0}); some models are cached per account"],
 ]
 
 interface CompiledTemplate {
@@ -1405,6 +1407,21 @@ function fill(tpl: string, m: RegExpExecArray, depth: number): string {
 }
 
 /** Translate one backend-provided string; unknown strings are returned unchanged. */
+let prefixList: [string, string][] | null = null
+
+/**
+ * 冒号结尾的前缀词条：Go 侧这些文案是字符串拼接而非 fmt 模板拼出来的，整串精确匹配不到，
+ * 得剥掉前缀再翻后半段。口径与 internal/i18n 的 prefixKeys 一致（只收含汉字、以「：」或「:」结尾的词条，最长前缀优先）。
+ */
+function prefixEntries(): [string, string][] {
+  if (!prefixList) {
+    prefixList = Object.entries(SERVER_EN)
+      .filter(([k]) => ZH_RE.test(k) && (k.endsWith('：') || k.endsWith(':')))
+      .sort((a, b) => b[0].length - a[0].length || (a[0] < b[0] ? -1 : 1))
+  }
+  return prefixList
+}
+
 export function translateServerText(s: string, depth = 0): string {
   if (currentLang() !== 'en' || depth > 3 || !ZH_RE.test(s)) return s
   // 调试模式日志在 logger 外面套了 "DEBUG: " 前缀（internal/debuglog）：剥掉前缀翻正文，
@@ -1415,6 +1432,9 @@ export function translateServerText(s: string, depth = 0): string {
   for (const item of templates()) {
     const m = item.re.exec(s)
     if (m) return fill(item.en, m, depth)
+  }
+  for (const [k, en] of prefixEntries()) {
+    if (s.length > k.length && s.startsWith(k)) return en + translateServerText(s.slice(k.length), depth + 1)
   }
   return s
 }

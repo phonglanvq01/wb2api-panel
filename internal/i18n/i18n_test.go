@@ -27,6 +27,8 @@ func TestTextTemplate(t *testing.T) {
 		{"查询失败：余额不足", "Query failed: Insufficient balance"},
 		// 词典里只有前缀词条（Go 用字符串拼接拼出来的文案）也要能翻。
 		{"代理池不存在：nope", "Proxy pool not found: nope"},
+		{"换了号（上一轮在 b(2)），部分模型按号缓存", "Switched account (previous round on b(2)); some models are cached per account"},
+		{"换了模型（上一轮是 gpt-5）", "Switched model (previous was gpt-5)"},
 	}
 	for _, c := range cases {
 		if got := Text(c.in); got != c.want {

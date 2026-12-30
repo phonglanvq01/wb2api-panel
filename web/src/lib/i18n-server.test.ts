@@ -135,3 +135,24 @@ describe('english log coverage expanded', () => {
     expect(translateServerText('代理池 "x" 不存在')).toBe('Proxy pool "x" not found')
   })
 })
+
+describe('prefix fallback for concatenated backend messages', () => {
+  it('strips colon-ended prefixes like the Go translator', () => {
+    useEnglish()
+    expect(translateServerText('代理池不存在：nope')).toBe('Proxy pool not found: nope')
+    expect(translateServerText('请求格式不对：bad')).toBe('Invalid request format: bad')
+    expect(translateServerText('号不在池里：u1')).toBe('Account not in pool: u1')
+  })
+
+  it('translates cache miss reasons built from fragments', () => {
+    useEnglish()
+    expect(
+      translateServerText(
+        'INFO: [server] cache miss: model=m acct=a(1) 这一轮大前缀未命中（prompt=1234 miss=1234）：换了号（上一轮在 b(2)），部分模型按号缓存，属预期',
+      ),
+    ).toBe(
+      'INFO: [server] cache miss: model=m acct=a(1) large prefix missed this turn (prompt=1234 miss=1234): Switched account (previous round on b(2)); some models are cached per account, expected',
+    )
+    expect(translateServerText('换了模型（上一轮是 gpt-5）')).toBe('Switched model (previous was gpt-5)')
+  })
+})

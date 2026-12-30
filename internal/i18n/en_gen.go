@@ -1344,4 +1344,6 @@ var templates = []template{
 	{src: "签到账号与登录域 %q 不匹配", en: "check-in accounts do not match the login realm {0}"},
 	{src: "签到失败：%v", en: "check-in failed: {0}"},
 	{src: "（%s）", en: " ({0})"},
+	{src: "换了模型（上一轮是 %s）", en: "Switched model (previous was {0})"},
+	{src: "换了号（上一轮在 %s），部分模型按号缓存", en: "Switched account (previous round on {0}); some models are cached per account"},
 }
