@@ -10,6 +10,8 @@ export const TARGETS = [
   { id: 'qoder:cn', name: 'Qoder 国内' },
   { id: 'qoder:global', name: 'Qoder 国际' },
   { id: 'raccoon:cn', name: '商汤小浣熊 国内' },
+  { id: 'qwenwork:cn', name: '千问办公 国内' },
+  { id: 'qwenwork:global', name: '千问办公 国际' },
 ]
 export const WORKBUDDY_TARGETS = ['workbuddy:cn', 'workbuddy:global']
 

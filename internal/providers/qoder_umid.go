@@ -111,27 +111,77 @@ func (m *Manager) qoderIdentity(ctx context.Context, target, proxyID string, c C
 	if !c.MachineLocal && c.MachineToken != "" && c.MachineToken != c.MachineID {
 		return c, nil
 	}
+	proxyURL, pctx, err := m.umidProxy(ctx, "Qoder", proxyID)
+	if err != nil {
+		return c, err
+	}
+	info, err := m.qoderMachine.get(pctx, target, proxyURL)
+	if err != nil {
+		return c, fmt.Errorf("Qoder 设备身份初始化: %w", err)
+	}
+	return applyUMIDIdentity(c, info, "Qoder")
+}
+
+// qwenworkIdentity 为千问办公补官方 UMID 机器身份（MachineToken/Type/Code）：与 Qoder 共用官方 Linux
+// 组件（国内环境 0、国际环境 4）；非 Linux、组件不可用或非路由失败时保留原凭证，不阻断千问办公请求。
+func (m *Manager) qwenworkIdentity(ctx context.Context, target, proxyID string, c Credential) (Credential, error) {
+	if m.qoderMachine == nil || !strings.HasPrefix(target, "qwenwork:") || goruntime.GOOS != "linux" {
+		return c, nil
+	}
+	// 导入的设备身份继续透传；只有新设备及本实例生成的身份参与本机生命周期。
+	if !c.MachineLocal && c.MachineToken != "" && c.MachineToken != c.MachineID {
+		return c, nil
+	}
+	proxyURL, pctx, err := m.umidProxy(ctx, "千问办公", proxyID)
+	if err != nil {
+		return c, err
+	}
+	info, err := m.qoderMachine.get(pctx, target, proxyURL)
+	if err != nil {
+		if upstream.IsRouteError(err) {
+			return c, err
+		}
+		return c, nil
+	}
+	next, err := applyUMIDIdentity(c, info, "千问办公")
+	if err != nil {
+		return c, nil
+	}
+	return next, nil
+}
+
+// platformIdentity 为 Qoder 与千问办公补官方 UMID 设备身份；其他平台原样返回。
+func (m *Manager) platformIdentity(ctx context.Context, target, proxyID string, c Credential) (Credential, error) {
+	if strings.HasPrefix(target, "qwenwork:") {
+		return m.qwenworkIdentity(ctx, target, proxyID, c)
+	}
+	return m.qoderIdentity(ctx, target, proxyID, c)
+}
+
+// umidProxy 解析账号绑定代理并注入 UMID 组件路由上下文；要求强制绑定代理时拒绝直连。
+func (m *Manager) umidProxy(ctx context.Context, label, proxyID string) (string, context.Context, error) {
 	proxyURL := m.qoderMachine.defaultProxy
 	if proxyID != "" {
 		if m.proxies == nil {
-			return c, &upstream.RouteError{Blocked: true, Err: errors.New("Qoder UMID 代理管理未启用")}
+			return "", ctx, &upstream.RouteError{Blocked: true, Err: errors.New(label + " UMID 代理管理未启用")}
 		}
 		name, route, usable, code := m.proxies.CheckProxy(proxyID)
 		if !usable {
-			return c, proxyUnavailable(code)
+			return "", ctx, proxyUnavailable(code)
 		}
 		proxyURL = route
 		ctx = context.WithValue(ctx, qoderUMIDRouteKey{}, qoderUMIDRoute{id: proxyID, name: name, report: m.proxies.ReportProxy})
 	} else if m.proxies != nil && m.proxies.Settings().RequireBound {
-		return c, proxyUnavailable("proxy_required")
+		return "", ctx, proxyUnavailable("proxy_required")
 	}
-	info, err := m.qoderMachine.get(ctx, target, proxyURL)
-	if err != nil {
-		return c, fmt.Errorf("Qoder 设备身份初始化: %w", err)
-	}
+	return proxyURL, ctx, nil
+}
+
+// applyUMIDIdentity 把官方 UMID 组件返回的机器身份写入凭证，并补齐规范化主机名与机器系统。
+func applyUMIDIdentity(c Credential, info qoderMachineInfo, label string) (Credential, error) {
 	hostname, err := os.Hostname()
 	if err != nil {
-		return c, fmt.Errorf("Qoder 读取设备 hostname: %w", err)
+		return c, fmt.Errorf("%s 读取设备 hostname: %w", label, err)
 	}
 	c.MachineToken, c.MachineType, c.MachineCode = info.Token, info.Type, info.Code
 	c.MachineOS = qoderMachineArch() + "_" + goruntime.GOOS
@@ -164,7 +214,7 @@ func (u *qoderMachine) get(ctx context.Context, target, proxyURL string) (qoderM
 		return qoderMachineInfo{}, err
 	}
 	environment := 0
-	if target == "qoder:global" {
+	if target == "qoder:global" || target == "qwenwork:global" || target == "qwenwork:intl" {
 		environment = 4
 	}
 	path := filepath.Join(u.dir, fmt.Sprintf("environment-%d.json", environment))

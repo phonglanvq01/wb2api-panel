@@ -157,6 +157,15 @@ func (m *Manager) StartLoginWithMode(target, proxyID, rawDeviceID, mode string) 
 		site, _, client := qoderSite(target)
 		q := url.Values{"challenge": {challenge}, "challenge_method": {"S256"}, "nonce": {l.State}, "machine_id": {l.credential.MachineID}, "client_id": {client}}
 		l.URL = site + "/device/selectAccounts?" + q.Encode()
+	} else if strings.HasPrefix(target, "qwenwork:") {
+		// 千问办公设备授权：PKCE S256，无本机回调，完成授权后轮询设备令牌；国内与国际各有独立来源与授权参数。
+		ed := qwenworkEditionFor(target)
+		q := url.Values{"challenge": {challenge}, "challenge_method": {"S256"}, "machine_id": {l.credential.MachineID}, "nonce": {l.State}, "client_id": {ed.ClientID}, "redirect_uri": {ed.RedirectURI}}
+		if state := qwenworkStateQuery(ed, qwenworkStateIPFor(context.Background(), proxyID, m.proxyExitIP)); state != "" {
+			// 官方客户端在浏览器授权地址上同样附带登录态 state（安全参数）。
+			q.Set("state", strings.TrimPrefix(state, "state="))
+		}
+		l.URL = ed.Origin + qwenworkDeviceLogin + "?" + q.Encode()
 	} else if strings.HasPrefix(target, "raccoon:") {
 		r := m.adapters["raccoon"].(*Raccoon)
 		if mode == "qr" {
@@ -554,7 +563,7 @@ func (m *Manager) CompleteLogin(ctx context.Context, state, callback string) (Lo
 	}
 	ctx = routed
 	c := l.credential
-	c, err = m.qoderIdentity(ctx, l.Target, l.ProxyID, c)
+	c, err = m.platformIdentity(ctx, l.Target, l.ProxyID, c)
 	if err != nil {
 		return LoginView{}, err
 	}
@@ -621,6 +630,103 @@ func (m *Manager) CompleteLogin(ctx context.Context, state, callback string) (Lo
 			if err != nil {
 				return LoginView{}, fmt.Errorf("%s 核验授权用户信息: %w", l.Target, err)
 			}
+		}
+	} else if strings.HasPrefix(l.Target, "qwenwork:") {
+		q := m.adapters["qwenwork"].(*QwenWork)
+		ed := qwenworkEditionFor(l.Target)
+		if c.AccessToken == "" {
+			if time.Since(l.lastPoll) < 2*time.Second {
+				return loginView(l), nil
+			}
+			l.lastPoll = time.Now()
+			query := url.Values{"nonce": {l.State}, "verifier": {l.verifier}, "challenge_method": {"S256"}}
+			headers := qwenworkGatewayHeaders(ed, "")
+			resp, err := qwenworkDevicePollRequest(ctx, q.HTTP, q.base(l.Target)+qwenworkDevicePoll+"?"+query.Encode(), headers)
+			if err != nil {
+				var upstreamErr *Error
+				if errors.As(err, &upstreamErr) && (upstreamErr.Status == http.StatusNotFound ||
+					ed.Target != "qwenwork:intl" && upstreamErr.Status == http.StatusBadRequest && qwenworkDeviceFlowPending(upstreamErr.Body)) {
+					return loginView(l), nil
+				}
+				return LoginView{}, fmt.Errorf("%s 领取设备令牌: %w", l.Target, qwenworkRequestError(ed, err))
+			}
+			if resp.StatusCode == 202 {
+				resp.Body.Close()
+				return loginView(l), nil
+			}
+			dt, err := decodeResponse(resp)
+			if err != nil {
+				return LoginView{}, err
+			}
+			if err := qwenworkEnvelopeError(ed, dt); err != nil {
+				return LoginView{}, fmt.Errorf("%s 领取设备令牌: %w", l.Target, err)
+			}
+			// 官方 2.1.0 从响应根读取 token 与绑定字段；旧版/国内 data 包络逐字段兜底。
+			scope, fallback := qwenworkPollScope(dt)
+			pickSecret := func(keys ...string) string {
+				if s := qwenworkSecret(scope, keys...); s != "" {
+					return s
+				}
+				if fallback != nil {
+					return qwenworkSecret(fallback, keys...)
+				}
+				return ""
+			}
+			pickText := func(keys ...string) string {
+				if s := qwenworkText(scope, keys...); s != "" {
+					return s
+				}
+				if fallback != nil {
+					return qwenworkText(fallback, keys...)
+				}
+				return ""
+			}
+			access := pickSecret("token", "device_token", "deviceToken")
+			if access == "" {
+				return loginView(l), nil
+			}
+			sum := sha256.Sum256([]byte(l.verifier))
+			challenge := base64.RawURLEncoding.EncodeToString(sum[:])
+			for _, pair := range []struct{ field, expected string }{{"nonce", l.State}, {"code_challenge_method", "S256"}, {"code_challenge", challenge}} {
+				raw, exists := scope[pair.field]
+				if (!exists || raw == nil) && fallback != nil {
+					raw, exists = fallback[pair.field]
+				}
+				if exists && raw != nil {
+					if s, ok := raw.(string); !ok || s != pair.expected {
+						return LoginView{}, &Error{Status: 409, Code: "identity_changed", Message: "千问办公设备授权绑定不一致"}
+					}
+				}
+			}
+			refresh := pickSecret("refresh_token", "refreshToken")
+			if strings.Contains(access, "|") || strings.Contains(refresh, "|") {
+				return LoginView{}, errors.New("千问办公设备授权未返回有效凭据")
+			}
+			// 先保留一次性轮询结果，后续阶段失败时从已保存的令牌重试。
+			c.AccessToken = access
+			c.RefreshToken = refresh
+			c.ExpiresAt = qwenworkTokenExpiryFor(ed, scope, access)
+			if c.ExpiresAt == 0 && fallback != nil {
+				c.ExpiresAt = qwenworkTokenExpiryFor(ed, fallback, access)
+			}
+			if c.ExpiresAt == 0 {
+				// 国际参考客户端按 1 小时兜底，国内按 30 天兜底。
+				c.ExpiresAt = time.Now().Add(ed.DeviceFallback).Unix()
+			}
+			if user := pickText("user_id", "uid", "userId"); user != "" {
+				c.UID = user
+			}
+			l.credential = c
+		}
+		if c.ExpiresAt == 0 {
+			return LoginView{}, errors.New("千问办公设备令牌缺少有效过期时间，请重新授权")
+		}
+		if c.UID == "" || c.Name == "" || c.IsBiz {
+			c, err = q.user(ctx, l.Target, c)
+			if err != nil {
+				return LoginView{}, fmt.Errorf("%s 核验授权用户信息: %w", l.Target, err)
+			}
+			l.credential = c
 		}
 	} else if strings.HasPrefix(l.Target, "raccoon:") {
 		r := m.adapters["raccoon"].(*Raccoon)

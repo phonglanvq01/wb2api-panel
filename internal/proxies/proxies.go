@@ -228,7 +228,15 @@ type Registry struct {
 	defaultProxy  string
 	// probe 查出口 IP，测试可换。
 	probe func(ctx context.Context, rawURL string, urls []string) *Exit
-	now   func() time.Time
+	// exitFlights 同一线路出口 IP 的即时探测单飞；exitFailed 记录最近一次探测失败，短时间内不重复打。
+	exitFlights map[string]*exitFlight
+	exitFailed  map[string]time.Time
+	now         func() time.Time
+}
+
+type exitFlight struct {
+	done chan struct{}
+	ip   string
 }
 
 // Open 读 path（不存在就是空的代理池），给网关用：增删改写回 path。

@@ -28,7 +28,9 @@ export function ProviderQuotaDetails({ account, quota }: { account: ProviderAcco
   const busy = query.isFetching || refresh.isPending
   const trae = account.targets.some((t) => t.startsWith('trae'))
   const raccoon = account.targets.some((t) => t.startsWith('raccoon:'))
-  const quotaTitle = trae ? 'Trae 账号额度' : raccoon ? '商汤小浣熊 账号额度' : 'Qoder 账号额度'
+  const qwenwork = account.targets.some((t) => t.startsWith('qwenwork:'))
+  const balanceOnly = raccoon || qwenwork
+  const quotaTitle = trae ? 'Trae 账号额度' : raccoon ? '商汤小浣熊 账号额度' : qwenwork ? '千问办公 账号额度' : 'Qoder 账号额度'
   const expiresAt = fmtTime(snapshot?.expires_at)
   const refreshAt = fmtTime(snapshot?.refresh_at)
   const fetchedAt = fmtTime(snapshot?.fetched_at)
@@ -48,7 +50,7 @@ export function ProviderQuotaDetails({ account, quota }: { account: ProviderAcco
       {refreshAt && <p className="text-xs text-muted">重置：{refreshAt}</p>}
       {fetchedAt && <p className="text-xs text-muted">{error ? '上次成功：' : '更新：'}{fetchedAt}</p>}
       {!!snapshot.packages?.length && <Disclosure>
-        <Disclosure.Heading><Disclosure.Trigger className="inline-flex items-center gap-1 text-sm">{raccoon ? `积分明细（${snapshot.packages.length}）` : `官方额度包（${snapshot.packages.length}）`}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
+        <Disclosure.Heading><Disclosure.Trigger className="inline-flex items-center gap-1 text-sm">{balanceOnly ? `积分明细（${snapshot.packages.length}）` : `官方额度包（${snapshot.packages.length}）`}<Disclosure.Indicator /></Disclosure.Trigger></Disclosure.Heading>
         <Disclosure.Content>
           <ul className="mt-2 space-y-3">{snapshot.packages.map((p, i) => {
             const startsAt = fmtTime(p.starts_at)
@@ -57,7 +59,7 @@ export function ProviderQuotaDetails({ account, quota }: { account: ProviderAcco
             const pkgRefreshAt = fmtTime(p.refresh_at)
             return <li key={i} className="border-t border-separator pt-2 text-xs">
               <p className="font-medium">{p.name || `额度包 ${i + 1}`}{p.hidden ? '（上游隐藏包）' : ''}</p>
-              {raccoon
+              {balanceOnly
                 ? <p>余额 {quotaAmount(p.total, p.unit)}</p>
                 : <p>总额 {p.unlimited ? '不限量' : quotaAmount(p.total, p.unit)} · 已用 {quotaAmount(p.used, p.unit)}</p>}
               {startsAt && <p>开始：{startsAt}</p>}
@@ -66,7 +68,7 @@ export function ProviderQuotaDetails({ account, quota }: { account: ProviderAcco
               {pkgRefreshAt && <p>下次计费：{pkgRefreshAt}</p>}
             </li>
           })}</ul>
-          {!raccoon && <p className="mt-2 text-xs text-muted">包用量与汇总的口径尚未完全对齐，按官方原值展示。</p>}
+          {!balanceOnly && <p className="mt-2 text-xs text-muted">包用量与汇总的口径尚未完全对齐，按官方原值展示。</p>}
         </Disclosure.Content>
       </Disclosure>}
     </> : <p className="text-muted">{busy ? '正在查询官方额度…' : '额度未获取'}</p>}

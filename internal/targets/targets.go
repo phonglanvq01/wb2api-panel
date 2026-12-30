@@ -7,7 +7,7 @@ package targets
 
 import "strings"
 
-var All = []string{"workbuddy:cn", "workbuddy:global", "traework:cn", "traecode:cn", "qoder:cn", "qoder:global", "raccoon:cn"}
+var All = []string{"workbuddy:cn", "workbuddy:global", "traework:cn", "traecode:cn", "qoder:cn", "qoder:global", "raccoon:cn", "qwenwork:cn", "qwenwork:global"}
 
 func Valid(target string) bool {
 	for _, v := range All {

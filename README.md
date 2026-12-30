@@ -252,7 +252,7 @@ flowchart LR
 | [Agent API](docs/agent-api.md) | `/agent/*` operations API for external agents: endpoint summary, status, account list, pushing accounts in via import, deleting accounts (single/bulk), checks/liveness, per-account proxy binding, proxy pools (create/rebalance/delete). All responses English. |
 | [API reference](docs/api.md) | Public endpoints, Claude Code and Codex entry points, model names and routing, health checks, request logs, upstream APIs |
 | [Official client comparison](docs/official-client.md) | Evidence for aligning outbound requests to the official desktop app, remaining gaps, how to re-check after an upstream release |
-| [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder / SenseTime Raccoon experimental integration and maintenance boundaries (the main line focuses on WorkBuddy; no new platforms for now, existing platforms are maintained at low priority) |
+| [Multi-platform upstreams (experimental)](docs/multi-platform.md) | TraeWork / Trae Code / Qoder / SenseTime Raccoon / QwenWork experimental integration and maintenance boundaries (the main line focuses on WorkBuddy; no new platforms for now, existing platforms are maintained at low priority) |
 | [Competitor and multi-platform research](docs/competitor-research.md) | Screening 90 repositories, gateway and platform adapter sources, official auth and quota sources, multi-platform design notes |
 | [Security and compliance](docs/security.md) | Credential handling, network exposure, log sensitivity, usage boundaries |
 | [FAQ](docs/faq.md) | Permission errors, the 6004 limit, moderation false positives, account recovery and more |

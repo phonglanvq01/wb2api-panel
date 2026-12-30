@@ -534,6 +534,33 @@ export function normalizeRaccoonCredentialInput(raw: Record<string, unknown>): R
   return out
 }
 
+/** 将千问办公官方插件（Agent2API）导出的驼峰凭证映射为面板标准凭证对象。 */
+export function normalizeQwenWorkCredentialInput(raw: Record<string, unknown>): Record<string, unknown> {
+  const out: Record<string, unknown> = { ...raw }
+  const pick = (camel: string, snake: string) => {
+    if (out[snake] === undefined || out[snake] === null || out[snake] === '') {
+      if (raw[camel] !== undefined && raw[camel] !== null && raw[camel] !== '') out[snake] = raw[camel]
+    }
+  }
+  pick('accessToken', 'access_token')
+  pick('refreshToken', 'refresh_token')
+  pick('userId', 'uid')
+  pick('machineId', 'machine_id')
+  pick('nickname', 'name')
+  pick('email', 'email')
+  pick('orgId', 'organization')
+  if (out.organization === undefined || out.organization === null || out.organization === '') {
+    if (raw.organizationId !== undefined && raw.organizationId !== null && raw.organizationId !== '') out.organization = raw.organizationId
+  }
+  pick('teamId', 'team')
+  pick('authRealm', 'realm')
+  pick('expiresAt', 'expires_at')
+  if (out.is_biz === undefined && raw.isBiz !== undefined) out.is_biz = raw.isBiz
+  const exp = out.expires_at
+  if (typeof exp === 'number' && Number.isFinite(exp) && exp > 1e12) out.expires_at = Math.floor(exp / 1000)
+  return out
+}
+
 const TRAE_STORAGE_DID_PREFIX = 'iCubeAuthInfo://icube-dc:'
 
 /**

@@ -5,7 +5,7 @@
 import { describe, expect, it } from 'vitest'
 import {
   accountHealth, accountName, activeRateLimits, batchLivenessModels, batchParam, batchSummary, blockedLabel, cardSortKey, checkinNotice, creditPercent, creditsText, cstDay, filterAccounts, groupLine, isFrozen, isSessionExpired,
-  livenessModels, livenessSummary, MANUAL_DISABLE_REASON, MAX_PRIORITY, MIN_PRIORITY, namesOf, NO_GROUP, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, notesOf, parseCardSort, poolCredits,
+  livenessModels, livenessSummary, MANUAL_DISABLE_REASON, MAX_PRIORITY, MIN_PRIORITY, namesOf, NO_GROUP, normalizeQwenWorkCredentialInput, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, notesOf, parseCardSort, poolCredits,
   providerCheckinDoneToday, providerCheckinSummary, raccoonMobileRewardDone, rateLimitInfo, relabel, sortAccounts, summarizeAccountStates, summarizeWorkBuddyByRealm,
   supportsProviderCheckin, supportsRaccoonMobileReward,
 } from './accounts'
@@ -448,6 +448,43 @@ describe('商汤小浣熊辅助函数', () => {
       expires_at: '1797251315',
     })
     expect(strExp.expires_at).toBe(1797251315)
+  })
+})
+
+describe('千问办公辅助函数', () => {
+  it('把官方插件导出的驼峰凭证映射为面板标准凭证对象', () => {
+    const out = normalizeQwenWorkCredentialInput({
+      accessToken: 'acc-1',
+      refreshToken: 'rt|u1|m1',
+      userId: 'u1',
+      machineId: 'm1',
+      nickname: '千问用户',
+      email: 'qw@example.com',
+      isBiz: false,
+      orgId: 'org-1',
+      teamId: 'team-1',
+      expiresAt: 1797251315000,
+    })
+    expect(out.access_token).toBe('acc-1')
+    expect(out.refresh_token).toBe('rt|u1|m1')
+    expect(out.uid).toBe('u1')
+    expect(out.machine_id).toBe('m1')
+    expect(out.name).toBe('千问用户')
+    expect(out.email).toBe('qw@example.com')
+    expect(out.is_biz).toBe(false)
+    expect(out.organization).toBe('org-1')
+    expect(out.team).toBe('team-1')
+    expect(out.expires_at).toBe(1797251315)
+
+    // 国际客户端字段：organizationId / authRealm
+    const intl = normalizeQwenWorkCredentialInput({ organizationId: 'org-2', authRealm: 'global', refreshToken: 'rt|u|m' })
+    expect(intl.organization).toBe('org-2')
+    expect(intl.realm).toBe('global')
+
+    // 已有下划线字段不被驼峰覆盖
+    const keep = normalizeQwenWorkCredentialInput({ access_token: 'keep', accessToken: 'other', expires_at: 100 })
+    expect(keep.access_token).toBe('keep')
+    expect(keep.expires_at).toBe(100)
   })
 })
 

@@ -19,6 +19,7 @@ const PRODUCTS = [
   { id: 'all', name: '全部产品' }, { id: 'workbuddy', name: 'WorkBuddy' },
   { id: 'traework', name: 'TraeWork' }, { id: 'traecode', name: 'Trae Code' }, { id: 'qoder', name: 'Qoder' },
   { id: 'raccoon', name: '商汤小浣熊' },
+  { id: 'qwenwork', name: '千问办公' },
 ]
 const REGIONS = [{ id: 'all', name: '全部地区' }, { id: 'cn', name: '国内' }, { id: 'global', name: '国际' }]
 

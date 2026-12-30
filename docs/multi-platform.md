@@ -1,9 +1,9 @@
 # 多平台上游接入（实验）
 
 > [!NOTE]
-> **维护定位**：本仓库的主线研发聚焦于 **WorkBuddy** 双域的官方客户端版本跟进、传输与请求特征对齐、抗风控以及账号池与面板稳定性，**暂不再新增其他第三方平台接入**。已接入的 Trae、Qoder 与商汤小浣熊（`raccoon:cn`）为不破坏存量用户继续保留，维持「实验／低优先级维护」状态（不承诺与 WorkBuddy 功能对等，仅在不影响主线的前提下处理明确问题或低成本基础版本同步；未添加相关账号时不干扰纯 WorkBuddy 使用）。若未来某渠道长期不可用或维护负担明显拖累主线，将在大版本中正式评估下线。
+> **维护定位**：本仓库的主线研发聚焦于 **WorkBuddy** 双域的官方客户端版本跟进、传输与请求特征对齐、抗风控以及账号池与面板稳定性，**暂不再新增其他第三方平台接入**。已接入的 Trae、Qoder、商汤小浣熊（`raccoon:cn`）与千问办公（`qwenwork:cn`）为不破坏存量用户继续保留，维持「实验／低优先级维护」状态（不承诺与 WorkBuddy 功能对等，仅在不影响主线的前提下处理明确问题或低成本基础版本同步；未添加相关账号时不干扰纯 WorkBuddy 使用）。若未来某渠道长期不可用或维护负担明显拖累主线，将在大版本中正式评估下线。
 
-首期在 WorkBuddy 之外增加 TraeWork 国内、Trae Code 国内、Qoder 国内／国际以及商汤小浣熊国内（`raccoon:cn`）。TraeWork 国内与 Qoder 国内曾完成指定模型的真实三协议文本／SSE、权限隔离、设备令牌刷新与重启恢复验收；Qoder 国内另通过 Claude Code／Codex 工具闭环，两平台均观察到官方 credits 扣减。最新回归中 Trae Code 国内指定模型的流式正文与结束通过，Qoder 国内因资源排队未恢复生成，国际版在网关和官方客户端中均无可用模型；商汤小浣熊国内已完成官方客户端双运行时指纹采集、13 项实测端点核对与离线三协议回归。完整验收、其他目录模型与逐请求费用仍待确认，面板保持实验接入和 `validated:false`。当前待办见[真实账号验收待办](#真实账号验收待办)，协议依据见[官方客户端对照](official-client.md#新增平台的协议依据与验收边界)。
+首期在 WorkBuddy 之外增加 TraeWork 国内、Trae Code 国内、Qoder 国内／国际以及商汤小浣熊国内（`raccoon:cn`）。TraeWork 国内与 Qoder 国内曾完成指定模型的真实三协议文本／SSE、权限隔离、设备令牌刷新与重启恢复验收；Qoder 国内另通过 Claude Code／Codex 工具闭环，两平台均观察到官方 credits 扣减。最新回归中 Trae Code 国内指定模型的流式正文与结束通过，Qoder 国内因资源排队未恢复生成，国际版在网关和官方客户端中均无可用模型；商汤小浣熊国内已完成官方客户端双运行时指纹采集、13 项实测端点核对与离线三协议回归。完整验收、其他目录模型与逐请求费用仍待确认，面板保持实验接入和 `validated:false`。千问办公国内（`qwenwork:cn`）按官方客户端 COSY 1.1.52 与设备 PKCE 流程接入，尚未完成真实账号验收。千问办公国际（`qwenwork:global`）按官方桌面客户端 2.1.0 对齐：设备 PKCE（国际 client_id / `qwenwork://` 回调）、OpenAPI 头（`X-QwenWork-Version/Release-Version/Build/Platform/Arch/Channel/App-Mode`）、COSY 1.1.75，以及桌面 `chat-modes` 目录 + `/api/desktop-sessions` 签发的 MaaS 通道（`/v1/chat/completions` 与 `/v1/messages`）；`openai/responses` 格式的 MaaS 模型暂未接入。国际版另对齐企业额度（`/api/v2/quota/usage` + 企业配额重置接口）、`account-context`／续期的 `state` 查询、COSY 数据策略（`data_sharing.mode`／`data-sharing-mode`）与机器主机名／机器码头。当前待办见[真实账号验收待办](#真实账号验收待办)，协议依据见[官方客户端对照](official-client.md#新增平台的协议依据与验收边界)。
 
 ## 产品、地区和模型名
 
@@ -16,10 +16,12 @@
 | `qoder:cn` | `qoder:cn:模型名` | 同上，使用国内 Qoder 线路 |
 | `qoder:global` | `qoder:global:模型名` | 同上，使用国际 Qoder 线路 |
 | `raccoon:cn` | `raccoon:cn:模型名` | 文本、思考（`raccoon_thinking_level`）、客户端工具调用和结果回传、多轮、三协议入口、SSE |
+| `qwenwork:cn` | `qwenwork:cn:模型名` | 文本、思考（目录声明档位）、客户端工具调用和结果回传、多轮、三协议入口、SSE |
+| `qwenwork:global` | `qwenwork:global:模型名` | 同上；国际版另含桌面 chat-modes 的 MaaS 模型（openai/chat-completions 与 anthropic/messages 格式） |
 
 模型名从账号目录实时读取并缓存 30 分钟；面板「刷新模型」强制更新。没有静态模型列表兜底。目录中的模型能否实际调用、其工具能力及消耗哪类额度，仍需真实账号验收；协议测试通过不代表每个模型均已验收。
 
-TraeWork 走 `solo_work_remote` Work 会话接口，Trae Code 走 `chat_v3` 对话接口。即使两通道共用同一份账号凭证，错误、限额或工具需求也不会使请求自动换到另一个产品。Qoder 国内和国际也不互相回落。Trae 国内版支持每日自动与手动签到；不支持图片、平台远程工具的对外暴露、Qoder 签到或新平台成长任务，不把图片内容静默删掉后发送。
+千问办公走 `gateway.qwenwork.cn` 的 `agent_chat_generation` 对话接口，模型目录与对话请求使用 COSY 1.1.52 客户端身份签名（`qwork`／`qoder_work` 场景、客户端类型 6、机器类型 5），`Cosy-Clientip` 为账号机器编号；思考档位按目录 `thinking_config.enabled.efforts` 声明，不声明时按 `low`／`medium`／`xhigh` 回落。TraeWork 走 `solo_work_remote` Work 会话接口，Trae Code 走 `chat_v3` 对话接口。即使两通道共用同一份账号凭证，错误、限额或工具需求也不会使请求自动换到另一个产品。Qoder 国内和国际也不互相回落。Trae 国内版支持每日自动与手动签到；不支持图片、平台远程工具的对外暴露、Qoder 签到或新平台成长任务，不把图片内容静默删掉后发送。
 
 文本内容可以使用字符串或纯文本段数组。Qoder 会按顺序合并文本段，保持原有空白，并将同一文本填入消息历史、系统提示词和当前问题上下文；客户端工具结果同样保留。Messages 工具结果中的图片、文档等非文本段会在入口翻译前直接返回 400，避免翻译时丢失后仅发送剩余文字。
 
@@ -32,6 +34,16 @@ TraeWork 走 `solo_work_remote` Work 会话接口，Trae Code 走 `chat_v3` 对�
 - **网页授权**：Trae 使用 PKCE；官方授权页要求回调地址使用 `http://127.0.0.1:1024/authorize`，不接受 `localhost`。网关接收回调中的 `authCodeInfo.AuthCode`，向 `api.trae.com.cn` 兑换令牌。直接在本机运行时可自动接收回调；容器或远程部署时，若回调页面无法打开，复制地址栏中的完整回调地址粘贴回面板。回调尚未到达时，点击检查会提示等待；成功保存后释放本地回调端口。Qoder 使用设备授权，完成官方网页授权后点「检查并保存授权」；轮询返回 404 表示仍在等待，不作为授权失败。国内版直接保存设备令牌，不兑换 job token；国际版继续使用 job token。授权会话保留 15 分钟，服务器不返回 PKCE verifier、设备私钥或 token。兑换成功但保存失败时，可在会话过期前重试保存，不重复兑换 Trae 授权码。Qoder 在获取设备令牌、国际版兑换 job token、查询用户信息及保存账号之间发生错误时，保留已完成阶段的结果，再点「检查并保存授权」即可继续；用户信息未返回稳定账号身份时拒绝保存，不能用轮询结果中的身份跳过核验。
 - **Trae 凭证导入**：填写本仓库的完整凭证 JSON，字段为 `access_token`、`refresh_token`、`expires_at`（Unix 秒）、`uid`、`machine_id`、`device_id`、`client_id`、`device_key`。设备绑定凭证须保留原设备 ID 和 PKCS8 P-256 PEM 私钥。网页登录会生成并保存设备密钥；不把已有账号的设备私钥替换成新私钥。
 - **Qoder PAT 导入**：直接粘贴 PAT；也可填写含 `pat` 的凭证 JSON。服务端兑换短期令牌并从账号状态获取签名用的 `userType`，不猜测订阅档位。完整 Qoder 凭证可含 `access_token`、`refresh_token`、`token_kind`、`expires_at`、`uid`、`user_type`、`machine_id`、`machine_token`、`machine_code`、`machine_type`、`machine_os`、`machine_hostname`；迁移字段应来自原官方客户端，hostname 使用其已规范化值；从未使用官方客户端的账号由服务端实际运行环境首次初始化，不替换已有 MachineID／DeviceID。上述设备字段刷新、重启和导出后保留，不出现在普通账号列表。网页登录产生的 `token_kind` 国内为 `device`、国际为 `job`。设备令牌的 `expires_in` 按秒读取，job token 按毫秒读取；设备刷新使用原有机器身份，并读取 `device_token` 及新的刷新令牌。
+- **千问办公国际（`qwenwork:global`）**：
+  - **网页登录**：设备授权（PKCE S256，无本机回调），入口 `https://gateway.qwenwork.ai/device/selectAccounts`，`client_id` 为国际客户端 `cc65e5fc-…`、`redirect_uri` 为 `qwenwork://`；轮询/刷新/账号接口带 `X-QwenWork-*` 客户端标识头，UA 为 `qoderwork/2.1.0`。轮询 404 表示等待；502/503/504 且上游未给出 `x-device-flow-state: failed` 或 `x-device-flow-failure-reason` 时在同一轮询内最多重试 3 次（1s／2s／4s 退避，`retry-after` 更长时以它为准）；成功响应的 `token`／`nonce`／`code_challenge`／`code_challenge_method` 优先从响应根读取，旧版 `data` 包络逐字段兜底，绑定不一致返回 409。令牌过期时间按 `expires_at` → `expires_in`（秒）→ 1 小时兜底；缺 `expires_in` 时不再视为未知。
+  - **续期与 OpenAPI 请求**：个人账号 `{refresh_token, target:"c", client_id, redirect_uri}`；企业账号 `{refresh_token, target:"biz", team_id}`。浏览器授权地址、账号上下文（`account-context`）与续期请求附带 `state` 查询参数（`base64url(JSON{v:1,umid_token,x_mini_wua,ip,user_agent})`，与官方客户端登录态操作一致；`ip` 按账号线路取实际出口 IP：绑代理时取代理出口 IP（缓存缺失或过期时经同一线路当场探测并落盘，探测失败才省略，不报本机局域网 IP），默认线路取默认出口 IP，未探测到时回退本机非回环 IPv4；官方 intl 客户端的安全 SDK 仅 Windows/macOS 提供，Linux 下省略 `umid_token`／`x_mini_wua`）；账号/额度接口返回 401 或 403 都视为登录失效（需要重新授权）。
+  - **模型与通道**：目录 = COSY `qwork` 逻辑档（COSY 1.1.75）合并桌面 `chat-modes` 的 MaaS 模型（`openai/chat-completions` 与 `anthropic/messages`；后者经网关内置 OpenAI↔Claude 转换器转成 OpenAI 分片）；COSY 身份载荷带 `organization_id`（空）、`organization_tags` 与 `data_policy_agreed`，`Cosy-Data-Policy` 按账号数据共享模式（个人取 `account-context` 的 `data_sharing.mode`，企业取企业设置 `data-sharing-mode`；`shared` 同意、`private` 不同意，未读取到按同意）发送；`Cosy-MachineHostname` 为规范化主机名（优先凭据 `machine_hostname`，否则本机 hostname）；Linux 上首次使用时按需从官方 CLI 组件取得 UMID 机器身份（`MachineToken`／`MachineType`／`MachineCode`，国际环境 4、国内环境 0，与 Qoder 共用同一官方组件与缓存），写入凭证并发送 `Cosy-MachineToken`／`Cosy-Machinetype`／`Cosy-MachineCode`，导入的官方设备身份继续透传，组件不可用时保留旧凭证不阻断请求；MaaS 推理请求带 `x-mm-client-request-source: qwenwork_desktop`、`x-mm-device-type`、`x-mm-client-request-id`、`x-mm-client-trace-id`、`x-qwenwork-app-mode: standard`，`X-Session-Id` 为会话 UUID（wb2api 的粘性会话 ID），`/api/desktop-sessions` 按会话签发并在临近过期时用 `/v1/access-tokens/exchange` 续签。
+  - **额度**：个人账号沿用 `account-context` 的 `include=user,plan,quota,page,data_sharing`（`quota.user_quota`/`userQuota` 嵌套、`exceeded`/`is_quota_exceeded`、`expires_at`），不请求国内钱包接口；企业账号（`is_biz`）改读 `GET /api/v2/quota/usage`（`user_quota` 与 `daily_quota`／`monthly_quota`／`other_quota`／`add_on_quota`／`org_resource_package` 分项），并查询 `GET /api/v1/adapter/biz/settings/enterprise/quota` 的 `next_used_reset_at` 作为额度重置时间（除 401 外失败不影响主额度）。
+- **千问办公（`qwenwork:cn`）授权与导入**：
+  - **网页登录**：设备授权（PKCE S256，无本机回调），打开官方 `https://gateway.qwenwork.cn/device/selectAccounts` 页面完成授权后点「检查并保存授权」；轮询返回 404 表示仍在等待。设备令牌过期时间取响应绝对时间或 JWT `exp`，都没有时按 30 天兜底；登录后再读取 `account-context` 确认账号身份与昵称、邮箱、额度池字段。
+  - **凭证导入**：可粘贴设备访问令牌，或完整凭证 JSON（`access_token`、`refresh_token`、`expires_at`（Unix 秒）、`uid`、`machine_id`，企业账号另有 `is_biz`、`organization`、`team`、`email`）；兼容官方插件（Agent2API）导出的驼峰字段与打包刷新凭据 `rt|user|machine`（自动拆出用户与机器编号）。
+  - **身份与续期**：个人账号 UID 为上游用户编号；企业账号附加 `-biz-<额度池摘要>` 后缀，企业身份不能按个人设备凭据续期，需要重新授权。刷新使用 `POST /api/v1/deviceToken/refresh`，响应里的 `user_id` 必须与原账号一致。
+  - **额度与签到**：读取 `account-context` 的 `quota`／`plan`，个人账号另取 `wallets` 的每日／每月／长期积分余额（按余额展示）；上游没有签到或领取接口，面板不提供签到。
 - **商汤小浣熊（`raccoon:cn`）授权与导入**：
   - **浏览器 Loopback 授权**：点击发起授权后监听本机随机空闲端口（`http://127.0.0.1:<端口>/auth/callback`，不与 Trae `:1024` 冲突），官方页登录回调携带一次性 `authorization_code` 兑换双令牌；远程／容器部署时可直接复制浏览器地址栏回调 URL 粘贴回面板完成保存。
   - **微信扫码登录**：切换为微信扫码后本地生成官方 `/login/mp?code=...` 二维码，面板每 2.5 秒轮询登录状态（真实微信扫码流尚未在线实测，未确认）。
@@ -41,7 +53,7 @@ TraeWork 走 `solo_work_remote` Work 会话接口，Trae Code 走 `chat_v3` 对�
 
 稳定账号 ID 由平台族、地区和上游 UID 派生。相同 UID 在 Qoder 国内与国际是两个账号；Trae 国内的 Work／Code 是同一账号下的两个明确通道，需要分别添加。重新导入会更新凭证并加入选中的通道，保留已有分组、优先级和人工停用设置。不要只靠显示名称判断账号身份。
 
-首次使用 Qoder、从未运行过官方客户端时，不存在需要迁移的「原设备 UMID」。网关在首次授权保存、导入或账号请求时，按官方 1.2.6 流程取得并校验外部 helper，在实际服务环境初始化设备身份并持久化；之后按需约一小时刷新，失败保留旧快照。已导入的身份继续透传，不被本机生成值覆盖。自动初始化限 Linux，绑定／默认代理时阻止 helper 绕过代理直连；其他平台、代理边界及完整备份路径见[Qoder 设备身份](qoder-device-identity.md)。
+首次使用 Qoder、从未运行过官方客户端时，不存在需要迁移的「原设备 UMID」。网关在首次授权保存、导入或账号请求时，按官方 1.2.6 流程取得并校验外部 helper，在实际服务环境初始化设备身份并持久化；之后按需约一小时刷新，失败保留旧快照。已导入的身份继续透传，不被本机生成值覆盖。自动初始化限 Linux，绑定／默认代理时阻止 helper 绕过代理直连；其他平台、代理边界及完整备份路径见[Qoder 设备身份](qoder-device-identity.md)。千问办公在 Linux 上复用同一官方组件（国内环境 0、国际环境 4）自动生成 `MachineToken`／`MachineType`／`MachineCode`，组件不可用时保留原凭证、不阻断请求；非 Linux 平台仅使用导入的机器身份。
 
 账号导入一次处理一个请求。重新导入已有账号时，先检查在途请求并占用刷新锁，再进行认证；账号正在对话或刷新时直接拒绝，不先消费刷新令牌。凭证缺少 UID 但与已保存的 token、刷新令牌或 PAT 相同时，也按已有账号处理。导入期间不允许移除账号或另起目录刷新。
 

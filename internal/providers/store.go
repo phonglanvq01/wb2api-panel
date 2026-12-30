@@ -17,6 +17,8 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
+	goruntime "runtime"
 	"slices"
 	"strings"
 	"sync"
@@ -66,6 +68,14 @@ type Credential struct {
 	OrgCode         string `json:"org_code,omitempty"`
 	OSVersion       string `json:"os_version,omitempty"`
 	TrustedDeviceID string `json:"trusted_device_id,omitempty"`
+	// 千问办公：公开账号信息与额度池身份（企业账号不能按个人设备凭据续期）。
+	Email        string `json:"email,omitempty"`
+	IsBiz        bool   `json:"is_biz,omitempty"`
+	Organization string `json:"organization,omitempty"`
+	Team         string `json:"team,omitempty"`
+	Realm        string `json:"realm,omitempty"`
+	// 千问办公：数据共享策略（account-context 的 data_sharing.mode 或企业设置 data-sharing-mode）。
+	DataPolicy string `json:"data_policy,omitempty"`
 }
 
 // AutoBlockedModel 上游明确返回套餐/账号等级无权使用该模型时自动记录的屏蔽项。
@@ -248,6 +258,7 @@ func Open(path string, client *http.Client) (*Manager, error) {
 	m.adapters["traecode"] = &Trae{HTTP: upstream.HTTPClientForProfile(client, upstream.ProfileTraeCode)}
 	m.adapters["qoder"] = &Qoder{HTTP: upstream.HTTPClientForProfile(client, upstream.ProfileQoder)}
 	m.adapters["raccoon"] = &Raccoon{HTTP: upstream.HTTPClientForProfile(client, upstream.ProfileRaccoonAgent)}
+	m.adapters["qwenwork"] = &QwenWork{HTTP: client}
 	if path != "" {
 		raw, err := os.ReadFile(path)
 		if err != nil && !errors.Is(err, os.ErrNotExist) {
@@ -411,7 +422,7 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 	}
 	defer m.importing.Unlock()
 	if !targets.Valid(in.Target) || targets.WorkBuddy(in.Target) {
-		return "", errors.New("请选择 TraeWork、Trae Code、Qoder 或商汤小浣熊的地区")
+		return "", errors.New("请选择 TraeWork、Trae Code、Qoder、商汤小浣熊或千问办公的地区")
 	}
 	if in.Priority < -99 || in.Priority > 99 {
 		return "", errors.New("优先级必须在 -99～99 之间")
@@ -431,6 +442,9 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 		return "", errors.New("仅 Trae 国内版账号支持配置签到设备 ID")
 	}
 	c := in.Credential
+	if strings.HasPrefix(in.Target, "qwenwork:") {
+		c = normalizeQwenWorkCredential(qwenworkEditionFor(in.Target), c)
+	}
 	for name, value := range map[string]string{
 		"access_token":      c.AccessToken,
 		"refresh_token":     c.RefreshToken,
@@ -445,9 +459,20 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 		"org_code":          c.OrgCode,
 		"os_version":        c.OSVersion,
 		"trusted_device_id": c.TrustedDeviceID,
+		"uid":               c.UID,
+		"organization":      c.Organization,
+		"team":              c.Team,
+		"email":             c.Email,
 	} {
 		if !httpguts.ValidHeaderFieldValue(value) {
 			return "", fmt.Errorf("凭证或设备字段 %s 包含非法 HTTP 头字符", name)
+		}
+	}
+	if strings.HasPrefix(in.Target, "qwenwork:") {
+		for _, value := range []string{qwenworkRawUser(c.UID), c.MachineID, c.Organization, c.Team, c.Realm} {
+			if value != "" && !qwenworkIdentityValid(value) {
+				return "", errors.New("千问办公用户或设备标识格式无效")
+			}
 		}
 	}
 	if c.MachineHostname != "" {
@@ -519,6 +544,11 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 			continue
 		}
 		matched := c.UID != "" && c.UID == a.Credential.UID
+		if !matched && strings.HasPrefix(in.Target, "qwenwork:") && c.UID != "" && !c.IsBiz && c.Organization == "" && c.Team == "" &&
+			qwenworkRawUser(c.UID) == qwenworkRawUser(a.Credential.UID) {
+			// 仅凭用户编号重新导入时沿用已保存的企业额度池身份，避免重复建号。
+			matched = true
+		}
 		if c.UID == "" {
 			matched = c.RefreshToken != "" && c.RefreshToken == a.Credential.RefreshToken ||
 				c.PAT != "" && c.PAT == a.Credential.PAT ||
@@ -563,6 +593,41 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 		if strings.HasPrefix(in.Target, "raccoon:") {
 			c = preserveRaccoonDeviceProfile(in.Credential, a.Credential, c, true)
 		}
+		if strings.HasPrefix(in.Target, "qwenwork:") {
+			if in.Credential.MachineID == "" {
+				c.MachineID = a.Credential.MachineID
+			}
+			if in.Credential.DeviceID == "" {
+				c.DeviceID = a.Credential.DeviceID
+			}
+			if c.Organization == "" {
+				c.Organization = a.Credential.Organization
+			}
+			if c.Team == "" {
+				c.Team = a.Credential.Team
+			}
+			if c.Email == "" {
+				c.Email = a.Credential.Email
+			}
+			if c.DataPolicy == "" {
+				c.DataPolicy = a.Credential.DataPolicy
+			}
+			if c.MachineID == a.Credential.MachineID && c.MachineToken == "" && c.MachineCode == "" && c.MachineType == "" {
+				// 同一设备的官方 UMID 身份继续沿用，避免重新导入后换机器码。
+				c.MachineToken, c.MachineType, c.MachineCode = a.Credential.MachineToken, a.Credential.MachineType, a.Credential.MachineCode
+				c.MachineOS, c.MachineHostname, c.MachineLocal = a.Credential.MachineOS, a.Credential.MachineHostname, a.Credential.MachineLocal
+			}
+			if !c.IsBiz {
+				c.IsBiz = a.Credential.IsBiz
+			}
+			if !strings.Contains(c.UID, "-biz-") && strings.Contains(a.Credential.UID, "-biz-") {
+				// 导入只带用户编号，沿用已保存的企业身份。
+				c.UID = a.Credential.UID
+			}
+			if c.IsBiz && c.UID != "" && !strings.Contains(c.UID, "-biz-") {
+				c.UID = qwenworkAccountUID(qwenworkEditionFor(in.Target), qwenworkRawUser(c.UID), c.Organization, c.Team, c.Realm)
+			}
+		}
 		break
 	}
 	m.mu.Unlock()
@@ -587,9 +652,9 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 		}
 	}
 
-	needsQoderUMID := m.qoderMachine != nil && strings.HasPrefix(in.Target, "qoder:") && (c.MachineLocal || c.MachineToken == "" || c.MachineToken == c.MachineID)
+	needsQoderUMID := m.qoderMachine != nil && (strings.HasPrefix(in.Target, "qoder:") || strings.HasPrefix(in.Target, "qwenwork:") && goruntime.GOOS == "linux") && (c.MachineLocal || c.MachineToken == "" || c.MachineToken == c.MachineID)
 	needsRefresh := c.AccessToken == "" || c.ExpiresAt > 0 && c.ExpiresAt < time.Now().Add(5*time.Minute).Unix()
-	needsUser := (c.UID == "" && (strings.HasPrefix(in.Target, "trae") || strings.HasPrefix(in.Target, "raccoon:"))) || (strings.HasPrefix(in.Target, "qoder:") && c.UserType == "")
+	needsUser := (c.UID == "" && (strings.HasPrefix(in.Target, "trae") || strings.HasPrefix(in.Target, "raccoon:"))) || (strings.HasPrefix(in.Target, "qoder:") && c.UserType == "") || (strings.HasPrefix(in.Target, "qwenwork:") && (c.UID == "" || c.IsBiz))
 	needsOutbound := needsQoderUMID || needsRefresh || needsUser
 
 	// 离线完整凭证重导入到原绑失效代理的已有账号时无需出站，允许直接落盘恢复凭证；
@@ -604,7 +669,7 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 	}
 	adapter := m.adapters[strings.Split(in.Target, ":")[0]]
 	if needsQoderUMID {
-		c, err = m.qoderIdentity(ctx, in.Target, proxyID, c)
+		c, err = m.platformIdentity(ctx, in.Target, proxyID, c)
 		if err != nil {
 			return "", err
 		}
@@ -664,6 +729,12 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 	}
 	if strings.HasPrefix(in.Target, "qoder:") && c.UserType == "" {
 		c, err = m.adapters["qoder"].(*Qoder).user(ctx, in.Target, c)
+		if err != nil {
+			return "", err
+		}
+	}
+	if strings.HasPrefix(in.Target, "qwenwork:") && (c.UID == "" || c.IsBiz) {
+		c, err = m.adapters["qwenwork"].(*QwenWork).user(ctx, in.Target, c)
 		if err != nil {
 			return "", err
 		}
@@ -911,14 +982,14 @@ func (m *Manager) credential(ctx context.Context, id, target string) (Credential
 	if !found {
 		return c, os.ErrNotExist
 	}
-	withMachine, err := m.qoderIdentity(ctx, target, proxyID, c)
+	withMachine, err := m.platformIdentity(ctx, target, proxyID, c)
 	if err != nil {
 		m.mu.Lock()
 		rt.lastError = err.Error()
 		m.mu.Unlock()
 		return c, err
 	}
-	if withMachine != c {
+	if !reflect.DeepEqual(withMachine, c) {
 		m.mu.Lock()
 		for i := range m.data.Accounts {
 			if m.data.Accounts[i].ID == id {
@@ -1130,6 +1201,12 @@ func (m *Manager) SetProxies(registry *proxies.Registry) {
 	if registry != nil {
 		registry.SetProviderHosts(m.proxyHosts)
 	}
+	if q, ok := m.adapters["qwenwork"].(*QwenWork); ok {
+		q.ProxyExit = nil
+		if registry != nil {
+			q.ProxyExit = registry.ProbeExit
+		}
+	}
 }
 
 func (m *Manager) proxyHosts() map[string][]string {
@@ -1153,6 +1230,8 @@ func (m *Manager) proxyHosts() map[string][]string {
 				base = adapter.probeBase(target, a.Credential, a.ProxyID)
 			case *Raccoon:
 				base = adapter.base()
+			case *QwenWork:
+				base = adapter.base(target)
 			}
 			if u, err := url.Parse(base); err == nil && u.Hostname() != "" && !slices.Contains(hosts[a.ProxyID], u.Hostname()) {
 				hosts[a.ProxyID] = append(hosts[a.ProxyID], u.Hostname())
@@ -1197,6 +1276,14 @@ func (m *Manager) reprobeIfDown(proxyID string) {
 	if _, _, usable, code := m.proxies.CheckProxy(proxyID); !usable && code == "proxy_not_available" {
 		m.proxies.MarkDue(proxyID)
 	}
+}
+
+// proxyExitIP 返回代理或默认线路的出口 IP（缓存缺失时经同一线路即时探测）；未装配代理注册表时为空。
+func (m *Manager) proxyExitIP(ctx context.Context, proxyID string) string {
+	if m.proxies == nil {
+		return ""
+	}
+	return m.proxies.ProbeExit(ctx, proxyID)
 }
 
 func (m *Manager) route(ctx context.Context, proxyID string) (context.Context, error) {

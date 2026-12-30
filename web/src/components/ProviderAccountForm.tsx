@@ -8,7 +8,7 @@ import { Button, Description, Input, Label, ListBox, Select, Tabs, TextArea, Tex
 import { useQueryClient } from '@tanstack/react-query'
 import { encode } from 'uqr'
 import { errorMessage, post } from '../lib/api'
-import { normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, supportsProviderCheckin } from '../lib/accounts'
+import { normalizeQwenWorkCredentialInput, normalizeRaccoonCredentialInput, normalizeTraeDeviceIdInput, supportsProviderCheckin } from '../lib/accounts'
 import { copyText } from '../lib/clipboard'
 import { toastError } from '../lib/hooks'
 import { qk, useProxies } from '../lib/queries'
@@ -54,6 +54,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
   const [busy, setBusy] = useState(false)
   const canCheckin = supportsProviderCheckin([target])
   const isRaccoon = target.startsWith('raccoon:')
+  const isQwenWork = target.startsWith('qwenwork:')
   const invalidateMutated = useCallback(() => {
     void qc.invalidateQueries({ queryKey: qk.providers })
     void qc.invalidateQueries({ queryKey: qk.models })
@@ -67,7 +68,10 @@ export function ProviderAccountForm({ target }: { target: string }) {
     } catch (e) { toastError(e) } finally { setBusy(false) }
   }
   const importAccount = () => run(async () => {
-    const value: unknown = target.startsWith('qoder:') && !credential.trim().startsWith('[') && !credential.trim().startsWith('{') ? { pat: credential.trim() } : JSON.parse(credential)
+    const trimmed = credential.trim()
+    const value: unknown = target.startsWith('qoder:') && !trimmed.startsWith('[') && !trimmed.startsWith('{') ? { pat: trimmed }
+      : isQwenWork && !trimmed.startsWith('[') && !trimmed.startsWith('{') ? { access_token: trimmed }
+        : JSON.parse(credential)
     const items = Array.isArray(value) ? value : [value]
     if (!items.length) throw new Error('导入文件没有账号')
     let imported = 0
@@ -78,7 +82,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
         const record = item as Record<string, unknown>
         const payload = record.credential
           ? record
-          : { target, name, proxy_id: proxyID, credential: isRaccoon ? normalizeRaccoonCredentialInput(record) : record }
+          : { target, name, proxy_id: proxyID, credential: isRaccoon ? normalizeRaccoonCredentialInput(record) : isQwenWork ? normalizeQwenWorkCredentialInput(record) : record }
         await post('providers/import', payload)
         imported++
       } catch (e) { errors.push(`第 ${index + 1} 项：${e instanceof Error ? e.message : String(e)}`) }
@@ -210,8 +214,8 @@ export function ProviderAccountForm({ target }: { target: string }) {
                     <Copy />复制链接
                   </Button>
                 </div>
-                {!login.target.startsWith('qoder:') && <TextField value={callback} onChange={setCallback}><Label>完成授权后的回调地址</Label><TextArea rows={3} placeholder={login.target.startsWith('raccoon:') ? '复制浏览器地址栏中的完整 127.0.0.1:<端口>/auth/callback 地址' : '复制浏览器地址栏中的完整 127.0.0.1:1024/authorize 地址'} /><p className="text-xs text-muted">直接在本机运行可自动接收回调。容器或远程部署时，若回调页面无法打开，复制地址栏的完整地址粘贴到这里，再点击检查。</p></TextField>}
-                <BusyButton busy={busy} isDisabled={!login.target.startsWith('qoder:') && !callback.trim() && !login.local_callback} onPress={() => void complete()}>检查并保存授权</BusyButton>
+                {!login.target.startsWith('qoder:') && !login.target.startsWith('qwenwork:') && <TextField value={callback} onChange={setCallback}><Label>完成授权后的回调地址</Label><TextArea rows={3} placeholder={login.target.startsWith('raccoon:') ? '复制浏览器地址栏中的完整 127.0.0.1:<端口>/auth/callback 地址' : '复制浏览器地址栏中的完整 127.0.0.1:1024/authorize 地址'} /><p className="text-xs text-muted">直接在本机运行可自动接收回调。容器或远程部署时，若回调页面无法打开，复制地址栏的完整地址粘贴到这里，再点击检查。</p></TextField>}
+                <BusyButton busy={busy} isDisabled={!login.target.startsWith('qoder:') && !login.target.startsWith('qwenwork:') && !callback.trim() && !login.local_callback} onPress={() => void complete()}>检查并保存授权</BusyButton>
               </>
             )}
             {login.target.startsWith('raccoon:') && (
@@ -224,7 +228,7 @@ export function ProviderAccountForm({ target }: { target: string }) {
         <div className="flex flex-col gap-4">
           <TextField value={name} onChange={setName}><Label>备注名称（导入时使用）</Label><Input /></TextField>
           {proxyPicker}
-          <TextField value={credential} onChange={setCredential}><Label>{target.startsWith('qoder:') ? 'Qoder PAT 或完整凭证 JSON' : isRaccoon ? '商汤小浣熊凭证 JSON（兼容官方 auth.json）' : 'Trae 完整凭证 JSON'}</Label><TextArea rows={4} placeholder={target.startsWith('qoder:') ? '粘贴 PAT' : isRaccoon ? '{"access_token":"…","refresh_token":"…","device_id":"…"}' : '{"access_token":"…","refresh_token":"…","uid":"…","expires_at":…,"device_id":"…","machine_id":"…","device_key":"…"}'} /></TextField>
+          <TextField value={credential} onChange={setCredential}><Label>{target.startsWith('qoder:') ? 'Qoder PAT 或完整凭证 JSON' : isRaccoon ? '商汤小浣熊凭证 JSON（兼容官方 auth.json）' : isQwenWork ? '千问办公设备令牌或凭证 JSON' : 'Trae 完整凭证 JSON'}</Label><TextArea rows={4} placeholder={target.startsWith('qoder:') ? '粘贴 PAT' : isRaccoon ? '{"access_token":"…","refresh_token":"…","device_id":"…"}' : isQwenWork ? '粘贴设备令牌，或 {"access_token":"…","refresh_token":"…","uid":"…","machine_id":"…"}' : '{"access_token":"…","refresh_token":"…","uid":"…","expires_at":…,"device_id":"…","machine_id":"…","device_key":"…"}'} /></TextField>
           <BusyButton busy={busy} isDisabled={!credential.trim()} onPress={() => void importAccount()}>导入账号</BusyButton>
           <p className="text-xs text-muted">支持粘贴本面板导出的 JSON 数组，按文件中的产品与地区逐项导入；失败项会单独报告。相同地区和 UID 合并为同一账号，已有设置保留。Trae 两个通道分别添加，TraeWork 首期仅提供文本对话。</p>
         </div>

@@ -10,6 +10,7 @@ import (
 	"slices"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 )
@@ -350,5 +351,72 @@ func TestProbeExplicitPlatformBindings(t *testing.T) {
 	}
 	if got := tr.takeTested(); !slices.Equal(got, []string{"http://p:1@cn.example", "http://p:1@trae.example"}) {
 		t.Fatalf("混合绑定: %v", got)
+	}
+}
+
+// TestProbeExitOnDemand 出口 IP 缓存缺失或过期时当场经同一线路探测；失败退避、并发合并。
+func TestProbeExitOnDemand(t *testing.T) {
+	tr := newReg(t)
+	ctx := context.Background()
+	p1 := tr.pool(t, PoolInput{Name: "池"})
+	ids := tr.add(t, p1, "http://h1:1 甲", "http://h2:1 乙")
+	// 尚未探测：当场经代理探测并写入缓存。
+	tr.setExit("http://h1:1", "203.0.113.7")
+	if ip := tr.ProbeExit(ctx, ids[0]); ip != "203.0.113.7" {
+		t.Fatalf("即时探测出口 IP 异常: %q", ip)
+	}
+	if h := tr.View().Proxies[0].Health; h.Exit == nil || h.Exit.IP != "203.0.113.7" {
+		t.Fatalf("即时探测结果未写入缓存: %+v", h)
+	}
+	// 缓存有效期内不再探测：改掉假出口后仍返回缓存值。
+	tr.setExit("http://h1:1", "198.51.100.1")
+	if ip := tr.ProbeExit(ctx, ids[0]); ip != "203.0.113.7" {
+		t.Fatalf("缓存期内应复用出口 IP: %q", ip)
+	}
+	// 默认线路：未探测时当场探测。
+	tr.setExit("", "192.0.2.10")
+	if ip := tr.ProbeExit(ctx, ""); ip != "192.0.2.10" {
+		t.Fatalf("默认线路即时探测异常: %q", ip)
+	}
+	// 探测失败：返回空并在退避期内不重复探测。
+	tr.delExit("http://h2:1")
+	if ip := tr.ProbeExit(ctx, ids[1]); ip != "" {
+		t.Fatalf("探测失败应返回空: %q", ip)
+	}
+	tr.setExit("http://h2:1", "192.0.2.20")
+	if ip := tr.ProbeExit(ctx, ids[1]); ip != "" {
+		t.Fatalf("失败退避期内不应重试: %q", ip)
+	}
+	tr.advance(exitFailBackoff + time.Second)
+	if ip := tr.ProbeExit(ctx, ids[1]); ip != "192.0.2.20" {
+		t.Fatalf("退避结束后应重新探测: %q", ip)
+	}
+	if ip := tr.ProbeExit(ctx, "nope"); ip != "" {
+		t.Fatalf("不存在的代理应返回空: %q", ip)
+	}
+
+	// 并发探测合并为一次。
+	tr2 := newReg(t)
+	p2 := tr2.pool(t, PoolInput{Name: "池2"})
+	ids2 := tr2.add(t, p2, "http://h3:1 丙")
+	var calls atomic.Int32
+	tr2.probe = func(context.Context, string, []string) *Exit {
+		calls.Add(1)
+		time.Sleep(50 * time.Millisecond)
+		return &Exit{IP: "203.0.113.9"}
+	}
+	var wg sync.WaitGroup
+	for range 8 {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			if ip := tr2.ProbeExit(ctx, ids2[0]); ip != "203.0.113.9" {
+				t.Errorf("并发探测结果异常: %q", ip)
+			}
+		}()
+	}
+	wg.Wait()
+	if calls.Load() != 1 {
+		t.Fatalf("并发探测应合并为一次: %d", calls.Load())
 	}
 }

@@ -29,6 +29,10 @@ type Error struct {
 	ModelForbidden bool
 	Message        string
 	InternalReason string
+	// Body 保留非 2xx 响应的 JSON 体，供平台适配器按自家语义再分类；不对外输出。
+	Body map[string]any
+	// Header 保留非 2xx 响应的头，供平台适配器读取设备流状态、retry-after 等重试线索；不对外输出。
+	Header http.Header
 }
 
 func (e *Error) Error() string {
@@ -144,7 +148,7 @@ func request(ctx context.Context, client *http.Client, method, endpoint string, 
 		if reason, ok := detectProviderModelForbidden(e, code); ok {
 			return nil, &Error{Status: http.StatusBadRequest, Code: "model_unavailable", ModelForbidden: true, Message: "当前账号套餐无权使用该模型", InternalReason: reason}
 		}
-		return nil, &Error{Status: resp.StatusCode, Code: code, Retry: resp.StatusCode == 429 || resp.StatusCode >= 500}
+		return nil, &Error{Status: resp.StatusCode, Code: code, Retry: resp.StatusCode == 429 || resp.StatusCode >= 500, Body: e, Header: resp.Header.Clone()}
 	}
 	return resp, nil
 }

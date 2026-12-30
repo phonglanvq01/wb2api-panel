@@ -14,6 +14,8 @@ func TestParse(t *testing.T) {
 		{"cn:model", "workbuddy:cn", "model", true}, {"global:model", "workbuddy:global", "model", true},
 		{"traework:cn:model", "traework:cn", "model", true}, {"traecode:cn:model", "traecode:cn", "model", true},
 		{"qoder:global:vendor:model", "qoder:global", "vendor:model", true}, {"native:model", "", "native:model", false},
+		{"qwenwork:cn:Qwen3.8-Max", "qwenwork:cn", "Qwen3.8-Max", true},
+		{"qwenwork:global:qwen3.8-max", "qwenwork:global", "qwen3.8-max", true},
 	} {
 		target, native, explicit := Parse(tc.model)
 		if target != tc.target || native != tc.native || explicit != tc.explicit {
@@ -31,6 +33,8 @@ func TestParseFold(t *testing.T) {
 		{"TraeCode:CN:Doubao-Seed-Code", "traecode:cn", "Doubao-Seed-Code", true},
 		{"WorkBuddy:Global:gpt-5.5", "workbuddy:global", "gpt-5.5", true},
 		{"TRAE:Doubao-Seed-Code", "", "TRAE:Doubao-Seed-Code", false},
+		{"QwenWork:CN:Qwen3.8-Max", "qwenwork:cn", "Qwen3.8-Max", true},
+		{"QwenWork:Global:qwen3.8-max", "qwenwork:global", "qwen3.8-max", true},
 	} {
 		target, native, explicit := ParseFold(tc.model)
 		if target != tc.target || native != tc.native || explicit != tc.explicit {

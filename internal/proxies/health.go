@@ -248,6 +248,95 @@ func (r *Registry) TestNow(ctx context.Context, id string) error {
 	})
 }
 
+// exitFailBackoff 即时探测失败后多久内不重复探测（等下一轮健康检查或稍后重试）。
+const exitFailBackoff = 30 * time.Second
+
+// ProbeExit 返回代理或默认线路的出口 IP；缓存缺失或已过期时经同一线路当场探测并落盘。
+// 探测失败返回空（绑代理的调用方据此跳过依赖出口 IP 的参数，而不是误报本机 IP）。
+func (r *Registry) ProbeExit(ctx context.Context, proxyID string) string {
+	if r == nil {
+		return ""
+	}
+	key := "default"
+	r.mu.Lock()
+	var rawURL string
+	if proxyID != "" {
+		px := r.proxyLocked(proxyID)
+		if px == nil {
+			r.mu.Unlock()
+			return ""
+		}
+		key = px.ID
+		rawURL = px.URL
+		if e := px.Health.Exit; e != nil && e.IP != "" && r.now().Sub(e.CheckedAt) < time.Duration(r.settings.ExitMinutes)*time.Minute {
+			ip := e.IP
+			r.mu.Unlock()
+			return ip
+		}
+	} else {
+		rawURL = r.defaultProxy
+		if e := r.defaultExit; e != nil && e.IP != "" && r.now().Sub(e.CheckedAt) < time.Duration(r.settings.ExitMinutes)*time.Minute {
+			ip := e.IP
+			r.mu.Unlock()
+			return ip
+		}
+	}
+	if failedAt := r.exitFailed[key]; !failedAt.IsZero() && r.now().Sub(failedAt) < exitFailBackoff {
+		r.mu.Unlock()
+		return ""
+	}
+	if flight := r.exitFlights[key]; flight != nil {
+		r.mu.Unlock()
+		select {
+		case <-flight.done:
+			return flight.ip
+		case <-ctx.Done():
+			return ""
+		}
+	}
+	if r.exitFlights == nil {
+		r.exitFlights = map[string]*exitFlight{}
+	}
+	flight := &exitFlight{done: make(chan struct{})}
+	r.exitFlights[key] = flight
+	probe, urls := r.probe, slices.Clone(r.settings.ExitIPURLs)
+	r.mu.Unlock()
+
+	var ip string
+	if probe != nil {
+		pctx, cancel := context.WithTimeout(ctx, testTimeout)
+		e := probe(pctx, rawURL, urls)
+		cancel()
+		if e != nil && e.IP != "" {
+			ip = e.IP
+			_ = r.change(func(t *tx) error {
+				now := r.now()
+				if proxyID == "" {
+					r.defaultExit = mergeExit(r.defaultExit, e, now)
+				} else if px := r.proxyLocked(proxyID); px != nil && px.URL == rawURL {
+					r.applyExitLocked(px, e, now)
+				}
+				t.saveFile = true
+				return nil
+			})
+		}
+	}
+	r.mu.Lock()
+	flight.ip = ip
+	delete(r.exitFlights, key)
+	if ip == "" {
+		if r.exitFailed == nil {
+			r.exitFailed = map[string]time.Time{}
+		}
+		r.exitFailed[key] = r.now()
+	} else {
+		delete(r.exitFailed, key)
+	}
+	close(flight.done)
+	r.mu.Unlock()
+	return ip
+}
+
 // ReportProxy 真实请求经代理的结果：err 是连代理这一步的错误（连不上代理、代理认证失败、代理拒绝
 // 转发），nil 是连上了。连不上就马上标不可用，绑在上面的号暂停选号；连上了就标可用。
 func (r *Registry) ReportProxy(id string, err error) {
