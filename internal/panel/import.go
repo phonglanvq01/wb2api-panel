@@ -443,8 +443,7 @@ func (p *Panel) importAccountsItems(ctx context.Context, items []importItem, poo
 			}
 		}
 		if rm, tt, expiring, earliestAt, earliestRemaining, err := p.cfg.Upstream.UserResourceDetailedWithExpiry(a, p.expiringSoonWindow()); err == nil {
-			p.cfg.Pool.ReenableIfCredits(uid, rm, tt)
-			p.cfg.Pool.SetCreditsDetailed(uid, rm, tt, expiring, earliestAt, earliestRemaining)
+			p.cfg.Pool.ApplyBalance(uid, rm, tt, expiring, earliestAt, earliestRemaining)
 		}
 
 		imported++

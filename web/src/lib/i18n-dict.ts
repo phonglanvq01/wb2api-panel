@@ -2332,4 +2332,12 @@ export const EN: Record<string, string> = {
   "模型目录会实时查询上游账号（WorkBuddy 与各平台），只在点「获取模型」时查询。": "The catalog is queried live from upstream accounts (WorkBuddy and platforms) only when you press Fetch models.",
   "还没获取模型目录，只能自动挑（到「模型与档位」页点「获取模型」后可选具体模型）": "Model catalog not fetched yet; auto selection only (press Fetch models on the Models & tiers page to pick a specific model)",
   "还没获取模型目录，只能按各号自动挑最便宜模型（到「模型与档位」页点「获取模型」后可选具体模型）": "Model catalog not fetched yet; only auto-picking the cheapest model per account (press Fetch models on the Models & tiers page to pick a specific model)",
+  " · 剩余 ": " · ",
+  " 后解锁": " to unlock",
+  " 后解锁 · 全池 ": " to unlock · pool ",
+  " 重置": " reset",
+  " 重置 · 剩余 ": " reset · ",
+  "上游重置": "Upstream reset",
+  "本地实时估算": "Estimated locally",
+  "等待重置": "Awaiting reset",
 }

@@ -113,6 +113,22 @@ Prerelease beta (English UI fork), backwards-compatible with `1.16.0-beta.19`. T
 - Default announcement source URLs and the device token documentation link point to this fork (`phonglanvq01/wb2api-panel`), and `docs/announcements.json` is translated into English with links to this fork.
 - `README.md` and `README.zh.md` follow upstream's neutral wording (external device token row, experimental multi-platform scope, rights-holder notice) while keeping this fork's WorkBuddy logo, English-first README and install-script note.
 
+## [1.16.3-beta.1] - 2026-12-30
+
+Upstream `1.16.3-beta.1` (merged into the fork's `1.17.0-beta.x` line; items below are also listed in the fork's English release notes on next release).
+
+预发布测试版，在 `1.16.2` 的基础上修复后台模型目录遇 `12153` 持续空刷问题，优化 `6004` 模型级限流重置时间与积分保底本地实时估算，并削减长上下文对话热路径的 CPU 开销。本版包含令牌刷新阻断、后台会话隔离、选号冷却与实验性热路径性能改动，均已通过前后端静态检查、竞态与本地假上游全量测试，尚未经真实账号在线与多机器配置回归（未确认），按规范先发预发布版供 `prerelease` 通道验证；向下兼容 `1.16.2`，无配置项变更，`state.json` 仅新增可选字段 `credits_frac`（旧数据缺省为 `0`），原有账号凭证、密钥与日志数据原样保留。Docker 镜像仅推送完整版本标签 `1.16.3-beta.1`（`linux/amd64` 与 `linux/arm64`），固定下载链接与 `latest` 仍指向 `1.16.2`；面板将更新通道切至 `prerelease` 后可检测并一键更新本版本。
+
+### 变更
+
+- **削减长上下文请求热路径的重复 JSON 扫描与正则预检（实验性）**：在对话请求预处理、模型字段改写与会话签名分析中引入线性预检、合并重复对象改写与无转义字符串快路径，降低大上下文请求（约 1 MiB 级正文）发往上游前的 CPU 占用与内存分配（仅在本地合成基准测试验证，多机器线上表现尚未确认，[#50](https://github.com/yreidev/workbuddy2api-panel/issues/50)、[#51](https://github.com/yreidev/workbuddy2api-panel/pull/51)）。
+- **面板与状态接口支持本地实时小数积分与模型上游重置时刻展示**：账号状态新增 `credits_estimated`，面板账号积分列、详情与分域积分合计按两位小数展示实时估算余额；模型锁池与账号限流台账透出 `reset_at`，直接显示上游重置钟点与剩余倒计时（[#54](https://github.com/yreidev/workbuddy2api-panel/issues/54)、[#55](https://github.com/yreidev/workbuddy2api-panel/pull/55)）。
+
+### 修复
+
+- **修复模型目录刷新遇 `12153`（`refresh token revoked`）未隔离账号且每分钟空刷的问题**：对收到 401 后按需刷新返回 `12153` 的同一刷新令牌永久阻断后续自动重刷，直到重新登录换发新令牌或主动刷新成功；定时域目录刷新（国内版与国际版）、企业号目录刷新、`/v1/models` 与 `/panel/api/models` 遇 `12153` 时立即按刷新会话失效禁用该账号、触发异步只读会话状态探测并切到其他可用账号补拉，国际版单号 `12153` 或代理线路错误不再污染全域 5 分钟负缓存；非 `12153` 单号失败记短退避以免长期卡死目录更新；定时签到遇 `12153` 同步计入会话失效并跳过同轮后续余额查询（[#53](https://github.com/yreidev/workbuddy2api-panel/issues/53)），详见[网关与选号](gateway.md#错误分类与账号处置)与[定时任务](tasks.md#余额刷新)。
+- **修复 `6004` 模型级限流被软冷却上限截断提前放行与积分保底两次刷新间不生效的问题**：带上游重置时间的模型级限流直接对齐上游重置墙钟（不再被 `cooldown.soft_rate_max` 截断，仅对超过 7 天的极端异常时间保留护栏）；本地逐笔累计小数 `usage.credit` 零头并持久化，积分保底按实时估算余额判定，估算跌破保底时按 30 秒节流异步向云端刷新真实余额（跳过已禁用与被代理拦截账号、同号在途去重），并原子合并余额解冻与明细提交；余额查询与 401 按需刷新同步支持调用方取消等待（后台安全跑完一次性刷新令牌轮换）（[#54](https://github.com/yreidev/workbuddy2api-panel/issues/54)、[#55](https://github.com/yreidev/workbuddy2api-panel/pull/55)），详见[网关与选号](gateway.md#选号策略)与[配置](configuration.md#冷却与熔断)。
+
 ## [1.16.2] - 2026-12-29
 
 Stable release aggregating every user-visible change since `1.16.1` (code identical to `1.16.2-rc.1`; backwards-compatible with `1.16.1` and earlier `1.16.2-beta.*` / `rc.1`; existing account credentials, keys and log data are preserved as-is with no data-structure migration; when upgrading directly from the `1.16.1` stable release, the panel's "What's new" automatically skips intermediate pre-release entries). Core main paths (two-realm three-protocol chat, gzip bodies, HTTP/1.1 header ordering, per-account external device token, desktop session report and heartbeat, per-account sticky session limit and per-account credit floor override, standard `meta` in `/v1/models`) have been verified online with real accounts; some edge scenarios (real cascading `12153` circuit waves, `>2 MiB` edge resets, Windows / Wine external token profile, multi-hour automatic spread check-ins and real Cockpit client imports) are still marked "unconfirmed" for online testing. Docker images are provided for `linux/amd64` and `linux/arm64` (`1.16.2`, `1.16`, `1`, `latest`, `main` and `sha-xxxxxxx`).

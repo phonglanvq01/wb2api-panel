@@ -643,6 +643,17 @@ var exactEN = map[string]string{
 
 // templates 与 TS 侧 SERVER_TEMPLATES 顺序一致：Go fmt 模板与英文译文。
 var templates = []template{
+	{src: "WARN: [upstream] model catalog (%s) %s: 刷新返回 12153，已禁用账号并切换其他账号重试", en: "WARN: [upstream] model catalog ({0}) {1}: refresh returned 12153, account disabled and switching to another account"},
+	{src: "WARN: [upstream] enterprise catalog %s: 刷新返回 12153，已禁用账号", en: "WARN: [upstream] enterprise catalog {0}: refresh returned 12153, account disabled"},
+	{src: "WARN: [panel] /panel/api/models: CN 账号 %s 刷新返回 12153，已禁用并切换其他账号重试", en: "WARN: [panel] /panel/api/models: CN account {0} refresh returned 12153, disabled and switching to another account"},
+	{src: "WARN: [panel] /panel/api/models: global 账号 %s 刷新返回 12153，已禁用并切换其他账号重试", en: "WARN: [panel] /panel/api/models: global account {0} refresh returned 12153, disabled and switching to another account"},
+	{src: "WARN: [server] /v1/models: global 账号 %s 刷新返回 12153，已禁用并切换其他账号重试", en: "WARN: [server] /v1/models: global account {0} refresh returned 12153, disabled and switching to another account"},
+	{src: "WARN: [server] /v1/models: CN 账号 %s 刷新返回 12153，已禁用并切换其他账号重试", en: "WARN: [server] /v1/models: CN account {0} refresh returned 12153, disabled and switching to another account"},
+	{src: "WARN: [server] /v1/models: CN 模型目录拉取失败（可用账号均已因 12153 禁用）: %v", en: "WARN: [server] /v1/models: failed to fetch CN model catalog (all available accounts disabled due to 12153): {0}"},
+	{src: "WARN: [upstream] refresh_after_401 acct=%s: 收到 401 后按需刷新失败（该 refresh_token 已吊销，重新登录换发新令牌前不再自动重试）: %v", en: "WARN: [upstream] refresh_after_401 acct={0}: on-demand refresh after 401 failed (this refresh_token is revoked; no more automatic retries until re-login issues new credentials): {1}"},
+	{src: "checkin %s: 连续 %d 次 12153 session dead — 禁用", en: "checkin {0}: {1} consecutive 12153 session dead — disabling"},
+	{src: "user-resource %s: 连续 %d 次 12153 session dead — 禁用", en: "user-resource {0}: {1} consecutive 12153 session dead — disabling"},
+	{src: "balance low-refresh %s: 连续 %d 次 12153 session dead — 禁用", en: "balance low-refresh {0}: {1} consecutive 12153 session dead — disabling"},
 	{src: "文件 %d · %s", en: "File {0} · {1}"},
 	{src: "数组 %s", en: "array {0}"},
 	{src: "%s：缺少必填字段", en: "{0}: Missing required fields"},
