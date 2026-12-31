@@ -333,6 +333,7 @@ export const EN: Record<string, string> = {
   "一键完成": "Complete all",
   "一键更新": "One-click update",
   "一键签到": "One-click check-in",
+  "一键查额度": "One-click check quota",
   "上报时点": "Activity report times",
   "上次检查": "Last checked",
   "上游回复": "Upstream reply",

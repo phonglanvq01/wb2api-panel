@@ -76,6 +76,26 @@ func TestProviderQuotaPanel(t *testing.T) {
 	if !strings.Contains(response.Body.String(), "fixture_unavailable") || !strings.Contains(response.Body.String(), `"balance":0`) {
 		t.Fatal("额度失败未保留快照或错误", response.Body)
 	}
+	// 一键查额度：逐号强制刷新，缺失账号与上游失败逐项报告。
+	fail = false
+	batch := postJSON(t, p, "/panel/api/providers/batch", fmt.Sprintf(`{"ids":[%q,"missing"],"action":"quota"}`, id))
+	autoWantCode(t, batch, 200)
+	var batchOut struct {
+		OK     int                 `json:"ok"`
+		Failed []map[string]string `json:"failed"`
+	}
+	if err := json.Unmarshal(batch.Body.Bytes(), &batchOut); err != nil || batchOut.OK != 1 || len(batchOut.Failed) != 1 || batchOut.Failed[0]["uid"] != "missing" {
+		t.Fatalf("批量查额度结果不符合预期: %s", batch.Body)
+	}
+	if calls != 3 {
+		t.Fatalf("批量查额度未强制刷新上游: calls=%d", calls)
+	}
+	fail = true
+	batch = postJSON(t, p, "/panel/api/providers/batch", fmt.Sprintf(`{"ids":[%q],"action":"quota"}`, id))
+	autoWantCode(t, batch, 200)
+	if !strings.Contains(batch.Body.String(), `"failed"`) || !strings.Contains(batch.Body.String(), "fixture_unavailable") {
+		t.Fatalf("批量查额度失败未逐项报告: %s", batch.Body)
+	}
 	p.cfg.APIKey = "sk-admin"
 	for _, token := range []string{"", "sk-client"} {
 		request := httptest.NewRequest(http.MethodPost, path, strings.NewReader(`{"force":true}`))
@@ -86,7 +106,7 @@ func TestProviderQuotaPanel(t *testing.T) {
 			t.Fatal("额度绕过管理员权限", rec.Code)
 		}
 	}
-	if calls != 2 {
+	if calls != 4 {
 		t.Fatal("未授权请求发到了额度接口", calls)
 	}
 }

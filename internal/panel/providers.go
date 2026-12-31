@@ -154,6 +154,19 @@ func (p *Panel) providerBatch(w http.ResponseWriter, r *http.Request) {
 					err = fmt.Errorf("测活失败 HTTP %d: %s", out.Result.Status, out.Result.Error)
 				}
 			}
+		case "quota":
+			// 一键查额度：逐号强制刷新，单号失败不影响其余账号。
+			qctx, cancel := context.WithTimeout(ctx, 60*time.Second)
+			var out providers.QuotaStatus
+			out, err = p.cfg.Providers.Quota(qctx, id, true)
+			cancel()
+			switch {
+			case errors.Is(err, os.ErrNotExist):
+				err = errors.New("平台账号不存在")
+			case err != nil:
+			case out.Error != "":
+				err = errors.New(out.Error)
+			}
 		case "checkin":
 			if checkinStarted && providers.ProviderCheckinDelay > 0 {
 				timer := time.NewTimer(providers.ProviderCheckinDelay)
@@ -191,6 +204,9 @@ func (p *Panel) providerBatch(w http.ResponseWriter, r *http.Request) {
 	}
 	if in.Action == "checkin" {
 		log.Printf("panel: checkin trae 批量完成 ok=%d failed=%d", ok, len(failed))
+	}
+	if in.Action == "quota" {
+		log.Printf("panel: 平台账号批量查额度完成 ok=%d failed=%d", ok, len(failed))
 	}
 	writeJSON(w, 200, map[string]any{"results": results, "ok": ok, "failed": failed})
 }

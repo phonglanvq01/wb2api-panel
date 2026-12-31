@@ -37,6 +37,7 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
   const usageByAccount = useMemo(() => providerCardUsage(usage), [usage])
   const [busy, setBusy] = useState(false)
   const [checkingInAll, setCheckingInAll] = useState(false)
+  const [checkingQuotaAll, setCheckingQuotaAll] = useState(false)
   const [exporting, setExporting] = useState(false)
   const [editing, setEditing] = useState<ProviderAccount | null>(null)
   const [removing, setRemoving] = useState<ProviderAccount | null>(null)
@@ -76,6 +77,7 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
     () => accounts.filter((a) => supportsProviderCheckin(a.targets) && !a.disabled).map((a) => a.account_id),
     [accounts],
   )
+  const quotaIds = useMemo(() => accounts.map((a) => a.account_id), [accounts])
   const nameOf = useCallback((id: string) => accountById.get(id)?.name ?? id, [accountById])
   const refresh = useCallback(() => {
     void qc.invalidateQueries({ queryKey: qk.providers })
@@ -99,6 +101,22 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
       for (const id of checkinIds) void qc.invalidateQueries({ queryKey: qk.providerQuota(id) })
     }
   }
+  const checkQuotaAll = async () => {
+    if (!quotaIds.length) return
+    setCheckingQuotaAll(true)
+    try {
+      const r = await post<BatchResp>('providers/batch', { ids: quotaIds, action: 'quota' })
+      const { title, lines } = batchSummary('查额度', r, nameOf)
+      if (lines.length === 0) toast.success(title)
+      else toast.warning(title, { description: lines.map((l) => <div key={l}>{l}</div>), timeout: 8000 })
+    } catch (e) {
+      toastError(e, '查额度失败：')
+    } finally {
+      setCheckingQuotaAll(false)
+      void qc.invalidateQueries({ queryKey: qk.providers })
+      for (const id of quotaIds) void qc.invalidateQueries({ queryKey: qk.providerQuota(id) })
+    }
+  }
   const action = useCallback(async (fn: () => Promise<unknown>) => {
     setBusy(true)
     try { await fn(); refresh() } catch (e) { toastError(e) } finally { setBusy(false) }
@@ -120,6 +138,7 @@ export function ProviderAccounts({ accounts, usage, fetchedAt, filterKey }: { fi
   return <>
     {accounts.length > 0 && <Panel title="Trae / Qoder / 商汤小浣熊 / 千问办公 账号" actions={<>
       {checkinIds.length > 0 && <BusyButton size="sm" variant="secondary" busy={checkingInAll} onPress={() => void checkinAll()}>一键签到</BusyButton>}
+      {quotaIds.length > 0 && <BusyButton size="sm" variant="secondary" busy={checkingQuotaAll} onPress={() => void checkQuotaAll()}>一键查额度</BusyButton>}
       <Button size="sm" variant="ghost" onPress={togglePageSelection}>
         {allSelected ? '取消全选' : allPageSelected ? '取消本页' : paged.totalPages > 1 ? '全选本页' : '全选'}
       </Button>
