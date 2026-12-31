@@ -311,13 +311,7 @@ func (p *Panel) providerInput(w http.ResponseWriter, r *http.Request) (providers
 		writeErr(w, 400, err.Error())
 		return in, false
 	}
-	var cleanGroups []string
-	for _, g := range in.Groups {
-		if g = strings.TrimSpace(g); g != "" && !slices.Contains(cleanGroups, g) {
-			cleanGroups = append(cleanGroups, g)
-		}
-	}
-	in.Groups = cleanGroups
+	in.Groups = cleanProviderGroups(in.Groups)
 	return in, true
 }
 func (p *Panel) providerImport(w http.ResponseWriter, r *http.Request) {

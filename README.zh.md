@@ -249,7 +249,7 @@ flowchart LR
 | [外部设备令牌接入](docs/device-token.md) | `X-Device-Token` 的中立外部接入规范：面板鉴权推送 API、按号目录热读、单文件与 Docker 挂载避坑、解析优先级与排查 |
 | [定时任务与积分任务](docs/tasks.md) | 签到、成长任务一键完成、任务中心、连登、旅行、暂停选号、企业版账号 |
 | [Web 管理面板](docs/panel.md) | 各视图功能、时间范围、调用来源、更新提醒与一键更新、面板接口、安全响应头；另见[导出到 Cockpit](docs/cockpit-export.md) |
-| [Agent 管理接口](docs/agent-api.md) | `/agent/*` 代理运维接口（供外部 agent 调用）：接口总览、状态、账号列表、用导入推账号进池、删除账号（单个/批量）、检查与测活、按号绑定代理、代理池增删与均分；返回文案统一英文 |
+| [Agent 管理接口](docs/agent-api.md) | `/agent/*` 代理运维接口（供外部 agent 调用）：接口总览、状态、WorkBuddy 账号列表、用导入推账号进池、删除账号（单个/批量）、检查与测活、按号绑定代理、代理池增删与均分，以及平台账号（千问办公／Trae／Qoder／小浣熊）的列表、导入、额度、检查、测活、签到、模型目录、操作与设置、代理、删除；返回文案统一英文 |
 | [API 参考](docs/api.md) | 对外端点、Claude Code 与 Codex 入口、模型名与模型路由、健康检查、请求日志、上游接口 |
 | [官方客户端对照](docs/official-client.md) | 出站请求按官方桌面端对齐的依据、未对齐项、官方升级后怎么核对 |
 | [多平台上游（实验）](docs/multi-platform.md) | TraeWork／Trae Code／Qoder／商汤小浣熊／千问办公实验接入与维护边界（主线聚焦 WorkBuddy，暂不新增平台，已有平台低优先级维护） |

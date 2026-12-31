@@ -17,6 +17,7 @@ import (
 	"errors"
 	"io"
 	"net/http"
+	"net/url"
 	"sort"
 	"strconv"
 	"strings"
@@ -80,6 +81,23 @@ func (p *Panel) agentRoutes() {
 	m.HandleFunc("POST /agent/accounts/{uid}/liveness", p.agentAuth(p.agentAccountLiveness))
 	m.HandleFunc("POST /agent/accounts/{uid}/proxy", p.agentAuth(p.agentAccountSetProxy))
 	m.HandleFunc("DELETE /agent/accounts/{uid}/proxy", p.agentAuth(p.agentAccountDeleteProxy))
+	m.HandleFunc("GET /agent/providers/usage", p.agentAuth(p.agentProvidersUsage))
+	m.HandleFunc("GET /agent/providers/accounts", p.agentAuth(p.agentProvidersList))
+	m.HandleFunc("POST /agent/providers/accounts/import", p.agentAuth(p.agentProvidersImport))
+	m.HandleFunc("POST /agent/providers/accounts/check", p.agentAuth(p.agentProvidersCheckBatch))
+	m.HandleFunc("DELETE /agent/providers/accounts", p.agentAuth(p.agentProvidersDeleteBulk))
+	m.HandleFunc("GET /agent/providers/accounts/{id}", p.agentAuth(p.agentProviderGet))
+	m.HandleFunc("POST /agent/providers/accounts/{id}", p.agentAuth(p.agentProviderUpdate))
+	m.HandleFunc("DELETE /agent/providers/accounts/{id}", p.agentAuth(p.agentProviderDelete))
+	m.HandleFunc("GET /agent/providers/accounts/{id}/quota", p.agentAuth(p.agentProviderQuota))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/check", p.agentAuth(p.agentProviderCheck))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/liveness", p.agentAuth(p.agentProviderLiveness))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/checkin", p.agentAuth(p.agentProviderCheckin))
+	m.HandleFunc("GET /agent/providers/accounts/{id}/models", p.agentAuth(p.agentProviderModels))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/action", p.agentAuth(p.agentProviderAction))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/proxy", p.agentAuth(p.agentProviderSetProxy))
+	m.HandleFunc("DELETE /agent/providers/accounts/{id}/proxy", p.agentAuth(p.agentProviderUnsetProxy))
+	m.HandleFunc("POST /agent/providers/accounts/{id}/raccoon/mobile-reward", p.agentAuth(p.agentProviderRaccoonReward))
 	m.HandleFunc("GET /agent/proxies", p.agentAuth(p.agentProxiesList))
 	m.HandleFunc("POST /agent/proxies", p.agentAuth(p.agentProxyAdd))
 	m.HandleFunc("POST /agent/proxies/assign", p.agentAuth(p.agentProxiesAssign))
@@ -305,6 +323,11 @@ func (p *Panel) agentStatus(w http.ResponseWriter, r *http.Request) {
 			"warnings": v.Warnings,
 		}
 	}
+	if p.cfg.Providers == nil {
+		resp["providers"] = nil
+	} else {
+		resp["providers"] = p.agentProviderCounts()
+	}
 	writeAgentJSON(w, http.StatusOK, resp)
 }
 
@@ -421,28 +444,33 @@ func (p *Panel) agentAccountsList(w http.ResponseWriter, r *http.Request) {
 	}
 	sortAgentAccounts(rows, q.Get("sort"), q.Get("order"))
 	total := len(rows)
-	page := 1
+	page, limit, start, end := agentPage(q, total)
+	writeAgentJSON(w, http.StatusOK, map[string]any{
+		"ok": true, "rows": rows[start:end], "total": total, "page": page, "limit": limit,
+	})
+}
+
+// agentPage 解析 page / limit 查询参数并把区间夹到 [0,total]（账号列表接口共用）。
+func agentPage(q url.Values, total int) (page, limit, start, end int) {
+	page, limit = 1, 100
 	if v, err := strconv.Atoi(q.Get("page")); err == nil && v > 0 {
 		page = v
 	}
-	limit := 100
 	if v, err := strconv.Atoi(q.Get("limit")); err == nil && v > 0 {
 		limit = v
 	}
 	if limit > 1000 {
 		limit = 1000
 	}
-	start := (page - 1) * limit
+	start = (page - 1) * limit
 	if start > total {
 		start = total
 	}
-	end := start + limit
+	end = start + limit
 	if end > total {
 		end = total
 	}
-	writeAgentJSON(w, http.StatusOK, map[string]any{
-		"ok": true, "rows": rows[start:end], "total": total, "page": page, "limit": limit,
-	})
+	return
 }
 
 func (p *Panel) agentAccountGet(w http.ResponseWriter, r *http.Request) {
@@ -1129,18 +1157,18 @@ func (p *Panel) agentPoolDelete(w http.ResponseWriter, r *http.Request) {
 	writeAgentJSON(w, http.StatusOK, map[string]any{"ok": true, "deleted": 1, "id": id})
 }
 
-func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
+// readAgentImportBody 读取并解析 /agent 导入请求体（单个对象、数组或 {"accounts":[...]} 包装）。
+// pool 取自查询参数或包装里的 proxy_pool，只对 WorkBuddy 账号生效。
+func readAgentImportBody(r *http.Request) (items []importItem, pool string, status int, msg string) {
 	raw, err := io.ReadAll(io.LimitReader(r.Body, agentBodyLimit))
 	if err != nil {
-		writeAgentErr(w, http.StatusBadRequest, "read body: "+err.Error())
-		return
+		return nil, "", http.StatusBadRequest, "read body: " + err.Error()
 	}
 	raw = bytes.TrimSpace(raw)
 	if len(raw) == 0 {
-		writeAgentErr(w, http.StatusBadRequest, "empty body")
-		return
+		return nil, "", http.StatusBadRequest, "empty body"
 	}
-	pool := strings.TrimSpace(r.URL.Query().Get("proxy_pool"))
+	pool = strings.TrimSpace(r.URL.Query().Get("proxy_pool"))
 	if raw[0] == '{' {
 		var probe map[string]json.RawMessage
 		if json.Unmarshal(raw, &probe) == nil {
@@ -1155,7 +1183,23 @@ func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 	}
-	resp, status, msg := p.importAccountsRaw(r.Context(), raw, pool)
+	items, err = splitImportItems(raw)
+	if err != nil {
+		return nil, "", http.StatusBadRequest, err.Error()
+	}
+	if len(items) == 0 {
+		return nil, "", http.StatusBadRequest, "文件为空或数组没有账号"
+	}
+	return items, pool, http.StatusOK, ""
+}
+
+func (p *Panel) agentAccountsImport(w http.ResponseWriter, r *http.Request) {
+	items, pool, status, msg := readAgentImportBody(r)
+	if msg != "" {
+		writeAgentErr(w, status, msg)
+		return
+	}
+	resp, status, msg := p.importAgentItems(r.Context(), items, pool)
 	if msg != "" {
 		writeAgentErr(w, status, msg)
 		return

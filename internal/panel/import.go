@@ -15,11 +15,15 @@ import (
 	"math/rand/v2"
 	"net/http"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
+	"github.com/yreidev/workbuddy2api-panel/internal/i18n"
+	"github.com/yreidev/workbuddy2api-panel/internal/providers"
 	"github.com/yreidev/workbuddy2api-panel/internal/proxies"
+	"github.com/yreidev/workbuddy2api-panel/internal/targets"
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream"
 )
 
@@ -191,25 +195,156 @@ func (p *Panel) importAccounts(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, status, msg)
 		return
 	}
+	log.Printf("panel: import finished total=%d imported=%d skipped=%d", resp.Total, resp.Imported, resp.Skipped)
 	writeJSON(w, status, resp)
 }
 
-// importAccountsRaw 把 JSON 文本里的凭证逐项导入（/agent/accounts/import 用）。
-// 出错时返回 HTTP 状态码与错误信息；成功时 status=200、msg 为空、resp 为汇总。
-func (p *Panel) importAccountsRaw(ctx context.Context, raw []byte, pool string) (map[string]any, int, string) {
-	items, err := splitImportItems(raw)
-	if err != nil {
-		return nil, http.StatusBadRequest, err.Error()
-	}
-	if len(items) == 0 {
-		return nil, http.StatusBadRequest, "文件为空或数组没有账号"
-	}
-	return p.importAccountsItems(ctx, items, pool, nil, 0)
+// importSummary 是批量导入的结果汇总（面板上传与 /agent/accounts/import 共用）。
+type importSummary struct {
+	OK               bool                   `json:"ok"`
+	Total            int                    `json:"total"`
+	Imported         int                    `json:"imported"`
+	Skipped          int                    `json:"skipped"`
+	Duplicates       int                    `json:"duplicates"`
+	FailedFiles      int                    `json:"failed_files"`
+	Errors           []string               `json:"errors"`
+	Notes            []string               `json:"notes"`
+	PlatformAccounts []providerImportResult `json:"platform_accounts,omitempty"`
 }
 
-// importAccountsItems 把已解析好的逐项凭证导入（面板多文件上传与 /agent/accounts/import 共用）。
+// providerImportResult 是一条平台账号（Trae/Qoder/小浣熊/千问办公）导入成功的结果。
+type providerImportResult struct {
+	Where     string `json:"where,omitempty"`
+	Target    string `json:"target"`
+	AccountID string `json:"account_id"`
+}
+
+// importAgentItems 导入 /agent/accounts/import 已解析好的逐项凭证：WorkBuddy 凭证走号池导入，
+// 带 target 的平台账号（Trae/Qoder/小浣熊/千问办公等）交给平台账号管理器，两类可以混在同一批里。
+func (p *Panel) importAgentItems(ctx context.Context, items []importItem, pool string) (*importSummary, int, string) {
+	var wb, platform []importItem
+	for _, it := range items {
+		if _, ok := providerImportItem(it.raw); ok {
+			platform = append(platform, it)
+		} else {
+			wb = append(wb, it)
+		}
+	}
+	summary := &importSummary{OK: true, Total: len(items), Errors: []string{}}
+	if len(wb) > 0 {
+		wbSummary, status, msg := p.importAccountsItems(ctx, wb, pool, nil, 0)
+		if msg != "" {
+			return nil, status, msg
+		}
+		summary.Imported += wbSummary.Imported
+		summary.Skipped += wbSummary.Skipped
+		summary.Duplicates += wbSummary.Duplicates
+		summary.Errors = append(summary.Errors, wbSummary.Errors...)
+		summary.Notes = append(summary.Notes, wbSummary.Notes...)
+	}
+	if len(platform) > 0 {
+		imported, skipped, errs, out := p.importProviderItems(ctx, platform)
+		summary.Imported += imported
+		summary.Skipped += skipped
+		summary.Errors = append(summary.Errors, errs...)
+		summary.PlatformAccounts = out
+	}
+	log.Printf("panel: import finished total=%d imported=%d skipped=%d", summary.Total, summary.Imported, summary.Skipped)
+	return summary, http.StatusOK, ""
+}
+
+// providerImportItem 报告一项是不是平台账号导入：对象带 target 字段。
+// WorkBuddy 的网关导出与 cockpit 凭证都没有 target 字段，不会误判。
+func providerImportItem(raw json.RawMessage) (string, bool) {
+	var probe struct {
+		Target *string `json:"target"`
+	}
+	if json.Unmarshal(raw, &probe) != nil || probe.Target == nil {
+		return "", false
+	}
+	return strings.TrimSpace(*probe.Target), true
+}
+
+// importProviderItems 把平台账号导入项逐项交给平台账号管理器，结构与面板
+// POST /panel/api/providers/import 的 providers.AccountInput 相同。每项独立成败，
+// 失败计入 skipped 与 errs，不中断其余项；成功项带 account_id 返回。
+func (p *Panel) importProviderItems(ctx context.Context, items []importItem) (imported, skipped int, errs []string, out []providerImportResult) {
+	if p.cfg.Providers == nil {
+		for _, it := range items {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, "平台账号管理未启用"))
+		}
+		return
+	}
+	outbound := 0
+	for _, it := range items {
+		if ctx.Err() != nil || (outbound > 0 && !sleepImportGap(ctx)) {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, "请求已取消，已跳过平台账号导入"))
+			continue
+		}
+		var in providers.AccountInput
+		if err := json.Unmarshal(it.raw, &in); err != nil {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, "平台账号请求格式错误："+err.Error()))
+			continue
+		}
+		in.Target = strings.TrimSpace(in.Target)
+		if targets.WorkBuddy(in.Target) {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, "WorkBuddy 账号请使用网关导出或 cockpit 凭证格式导入"))
+			continue
+		}
+		if in.ProxyID != "" {
+			if p.cfg.Proxies == nil {
+				skipped++
+				errs = append(errs, agentImportErr(it.where, "代理管理未启用"))
+				continue
+			}
+			if _, _, err := p.cfg.Proxies.RouteProxy(in.ProxyID); err != nil {
+				skipped++
+				errs = append(errs, agentImportErr(it.where, err.Error()))
+				continue
+			}
+		}
+		if err := p.checkGroups(in.Groups); err != nil {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, err.Error()))
+			continue
+		}
+		in.Groups = cleanProviderGroups(in.Groups)
+		outbound++
+		id, err := p.cfg.Providers.Import(ctx, in)
+		if err != nil {
+			skipped++
+			errs = append(errs, agentImportErr(it.where, err.Error()))
+			continue
+		}
+		imported++
+		out = append(out, providerImportResult{Where: it.where, Target: in.Target, AccountID: id})
+	}
+	return
+}
+
+// agentImportErr 拼 /agent/* 导入错误：定位与原因各自过一遍英文词典。
+func agentImportErr(where, msg string) string {
+	return i18n.Text(where) + ": " + i18n.Text(msg)
+}
+
+// cleanProviderGroups 去掉空分组与重复项（与面板 providerInput 同口径）。
+func cleanProviderGroups(groups []string) []string {
+	var out []string
+	for _, g := range groups {
+		if g = strings.TrimSpace(g); g != "" && !slices.Contains(out, g) {
+			out = append(out, g)
+		}
+	}
+	return out
+}
+
+// importAccountsItems 把已解析好的 WorkBuddy 凭证逐项导入（面板多文件上传与 /agent/accounts/import 共用）。
 // errs / failedFiles 是上传阶段已累积的文件级错误（/agent 路径为空）。
-func (p *Panel) importAccountsItems(ctx context.Context, items []importItem, pool string, errs []string, failedFiles int) (map[string]any, int, string) {
+func (p *Panel) importAccountsItems(ctx context.Context, items []importItem, pool string, errs []string, failedFiles int) (*importSummary, int, string) {
 	pool = strings.TrimSpace(pool)
 	if p.cfg.Proxies != nil && pool != "" && pool != proxies.NoPool {
 		id := p.cfg.Proxies.PoolByName(pool)
@@ -316,16 +451,15 @@ func (p *Panel) importAccountsItems(ctx context.Context, items []importItem, poo
 	}
 
 	total := len(items)
-	log.Printf("panel: import finished total=%d imported=%d skipped=%d", total, imported, skipped)
-	return map[string]any{
-		"ok":           true,
-		"total":        total,
-		"imported":     imported,
-		"skipped":      skipped,
-		"duplicates":   duplicates,
-		"failed_files": failedFiles,
-		"errors":       errs,
-		"notes":        notes,
+	return &importSummary{
+		OK:          true,
+		Total:       total,
+		Imported:    imported,
+		Skipped:     skipped,
+		Duplicates:  duplicates,
+		FailedFiles: failedFiles,
+		Errors:      errs,
+		Notes:       notes,
 	}, http.StatusOK, ""
 }
 

@@ -7,6 +7,7 @@ package panel
 import (
 	"context"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -17,6 +18,7 @@ import (
 
 	"github.com/yreidev/workbuddy2api-panel/internal/auth"
 	"github.com/yreidev/workbuddy2api-panel/internal/pool"
+	"github.com/yreidev/workbuddy2api-panel/internal/providers"
 	"github.com/yreidev/workbuddy2api-panel/internal/proxies"
 	"github.com/yreidev/workbuddy2api-panel/internal/scheduler"
 	"github.com/yreidev/workbuddy2api-panel/internal/upstream/upstreamtest"
@@ -269,6 +271,91 @@ func TestAgentAccountsImport(t *testing.T) {
 	}
 	if rec := agentCall(t, p, http.MethodPost, "/agent/accounts/import", `{bad`, "x-api-key", "secret"); rec.Code != http.StatusBadRequest {
 		t.Fatalf("bad import: HTTP %d", rec.Code)
+	}
+}
+
+func TestAgentAccountsImportPlatformAccounts(t *testing.T) {
+	oldDelay, oldJitter := importAccountDelay, importAccountJitter
+	importAccountDelay, importAccountJitter = 0, 0
+	defer func() { importAccountDelay, importAccountJitter = oldDelay, oldJitter }()
+
+	manager, err := providers.Open("", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	p, up := newPanelFor(t, Config{AgentAPIKey: "secret", Providers: manager})
+	up.on(http.MethodPost, autoBillingHost, "/v2/billing/meter/daily-checkin", "", autoOK(autoEnvelope("{}")))
+	up.on(http.MethodPost, autoBillingHost, upstreamtest.FreePath, "", autoOK(loginResourceBody(10, 10)))
+	expires := time.Now().Add(2 * time.Hour).Unix()
+	body := fmt.Sprintf(`{"accounts":[
+		{"target":"qwenwork:global","name":"QW 国际","credential":{"uid":"qw-u1","access_token":"at","refresh_token":"rt","machine_id":"m1","expires_at":%d}},
+		{"target":"qwenwork:cn","name":"QW 国内","credential":{"uid":"qw-u2","access_token":"at2","refresh_token":"rt2","machine_id":"m2","expires_at":%d}},
+		{"target":"qwenwork:global","credential":{}},
+		{"target":"workbuddy:cn","uid":"wb-bad","access_token":"at","refresh_token":"rt"},
+		{"uid":"wb-u1","nickname":"WB","access_token":"at-wb","refresh_token":"rt-wb","domain":"copilot.tencent.com"},
+		{"target":"qwenwork:global","proxy_id":"px1","credential":{"uid":"qw-u3","access_token":"at3","refresh_token":"rt3","machine_id":"m3","expires_at":%d}}
+	]}`, expires, expires, expires)
+	rec := agentCall(t, p, http.MethodPost, "/agent/accounts/import", body, "x-api-key", "secret")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: HTTP %d %s", rec.Code, rec.Body)
+	}
+	out := agentDecode(t, rec)
+	if out["total"] != float64(6) || out["imported"] != float64(3) || out["skipped"] != float64(3) {
+		t.Fatalf("import counts: %v", out)
+	}
+	accounts, _ := out["platform_accounts"].([]any)
+	if len(accounts) != 2 {
+		t.Fatalf("platform_accounts: %v", out)
+	}
+	first := accounts[0].(map[string]any)
+	if first["target"] != "qwenwork:global" || !strings.HasPrefix(fmt.Sprint(first["account_id"]), "pa_") || first["where"] != "array 1[1]" {
+		t.Fatalf("platform account: %v", first)
+	}
+	if second := accounts[1].(map[string]any); second["target"] != "qwenwork:cn" {
+		t.Fatalf("second platform account: %v", second)
+	}
+	if list := manager.List(); len(list) != 2 || list[0].Targets[0] != "qwenwork:global" || list[0].Name != "QW 国际" {
+		t.Fatalf("provider store: %+v", list)
+	}
+	if _, ok := p.cfg.Pool.Status("wb-u1"); !ok {
+		t.Fatal("workbuddy account not imported")
+	}
+	errs, _ := out["errors"].([]any)
+	if len(errs) != 3 ||
+		!strings.Contains(fmt.Sprint(errs[0]), "array 1[3]: Credentials require access_token") ||
+		!strings.Contains(fmt.Sprint(errs[1]), "array 1[4]: WorkBuddy accounts must use the gateway export") ||
+		!strings.Contains(fmt.Sprint(errs[2]), "array 1[6]: Proxy management is not enabled") {
+		t.Fatalf("errors: %v", errs)
+	}
+	// 同一身份重新导入是更新，返回同一个 account_id。
+	again := fmt.Sprintf(`{"target":"qwenwork:global","name":"QW 国际 2","credential":{"uid":"qw-u1","access_token":"at4","refresh_token":"rt4","machine_id":"m1","expires_at":%d}}`, expires)
+	rec = agentCall(t, p, http.MethodPost, "/agent/accounts/import", again, "x-api-key", "secret")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("reimport: HTTP %d %s", rec.Code, rec.Body)
+	}
+	out = agentDecode(t, rec)
+	againAccounts, _ := out["platform_accounts"].([]any)
+	if out["imported"] != float64(1) || len(againAccounts) != 1 || againAccounts[0].(map[string]any)["account_id"] != first["account_id"] {
+		t.Fatalf("reimport: %v", out)
+	}
+	if list := manager.List(); len(list) != 2 || list[0].Name != "QW 国际 2" {
+		t.Fatalf("provider store after reimport: %+v", list)
+	}
+}
+
+func TestAgentAccountsImportPlatformWithoutManager(t *testing.T) {
+	p, _ := newPanelFor(t, Config{AgentAPIKey: "secret"})
+	rec := agentCall(t, p, http.MethodPost, "/agent/accounts/import", `{"target":"qwenwork:global","credential":{"uid":"u1","access_token":"at","refresh_token":"rt"}}`, "x-api-key", "secret")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("import: HTTP %d %s", rec.Code, rec.Body)
+	}
+	out := agentDecode(t, rec)
+	if out["imported"] != float64(0) || out["skipped"] != float64(1) {
+		t.Fatalf("import counts: %v", out)
+	}
+	errs, _ := out["errors"].([]any)
+	if len(errs) != 1 || !strings.Contains(fmt.Sprint(errs[0]), "Object: Platform account management is not enabled") {
+		t.Fatalf("errors: %v", errs)
 	}
 }
 

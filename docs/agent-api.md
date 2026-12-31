@@ -17,6 +17,7 @@ cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 - [Quick start](#quick-start)
 - [Status](#status)
 - [Accounts](#accounts)
+- [Platform account management (QwenWork, Trae, Qoder, Raccoon)](#platform-account-management-qwenwork-trae-qoder-raccoon)
 - [Getting new accounts into the server](#getting-new-accounts-into-the-server)
 - [Proxies (egress lanes)](#proxies-egress-lanes)
 - [Pools](#pools)
@@ -30,7 +31,7 @@ cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 | `GET` | `/agent/accounts` | List accounts (search / filter / sort / page) |
 | `GET` | `/agent/accounts/{uid}` | One account + stored quota |
 | `POST` | `/agent/accounts` | Not routed → `405`. Use `POST /agent/accounts/import` |
-| `POST` | `/agent/accounts/import` | Push new accounts (credentials JSON) into the pool |
+| `POST` | `/agent/accounts/import` | Push new WorkBuddy or platform accounts (QwenWork/Trae/Qoder/Raccoon) |
 | `DELETE` | `/agent/accounts/{uid}` | Remove one account (out of the pool + delete its auth file) |
 | `DELETE` | `/agent/accounts` | Remove accounts in bulk (`uids`, `filter`, `all`) |
 | `GET` | `/agent/accounts/{uid}/quota` | Live balance refresh for one account |
@@ -39,6 +40,23 @@ cannot log into the panel. If `agent_api_key` is empty, `/agent/*` is disabled
 | `POST` | `/agent/accounts/{uid}/liveness` | Real liveness chat test |
 | `POST` | `/agent/accounts/{uid}/proxy` | Bind account to a pool or a specific proxy |
 | `DELETE` | `/agent/accounts/{uid}/proxy` | Unbind account from its proxy/pool |
+| `GET` | `/agent/providers/usage` | Platform account usage ledger |
+| `GET` | `/agent/providers/accounts` | List platform accounts (search / target / filter / sort / page) |
+| `POST` | `/agent/providers/accounts/import` | Push platform accounts (`target` + `credential`) |
+| `POST` | `/agent/providers/accounts/check` | Batch check platform accounts (quota + optional liveness) |
+| `DELETE` | `/agent/providers/accounts` | Remove platform accounts in bulk (`ids`, `target`, `all`) |
+| `GET` | `/agent/providers/accounts/{id}` | One platform account |
+| `POST` | `/agent/providers/accounts/{id}` | Partial update of platform account settings |
+| `DELETE` | `/agent/providers/accounts/{id}` | Remove one platform account |
+| `GET` | `/agent/providers/accounts/{id}/quota` | Refresh platform account quota (`?force=1`) |
+| `POST` | `/agent/providers/accounts/{id}/check` | Quota refresh + optional liveness for one platform account |
+| `POST` | `/agent/providers/accounts/{id}/liveness` | Real liveness chat test |
+| `POST` | `/agent/providers/accounts/{id}/checkin` | Daily check-in |
+| `GET` | `/agent/providers/accounts/{id}/models` | Model catalog (`?target=&force=1`) |
+| `POST` | `/agent/providers/accounts/{id}/action` | Platform account action (pause / resume / disable / revive / priority / groups / block_models / proxy / remove) |
+| `POST` | `/agent/providers/accounts/{id}/proxy` | Bind one proxy (id or name) or unbind |
+| `DELETE` | `/agent/providers/accounts/{id}/proxy` | Unbind proxy |
+| `POST` | `/agent/providers/accounts/{id}/raccoon/mobile-reward` | Claim the Raccoon mobile sign-in reward |
 | `GET` | `/agent/proxies` | Full proxy view: settings, pools, proxies, warnings |
 | `POST` | `/agent/proxies` | Add one or more proxies (single URL or batch text) |
 | `POST` | `/agent/proxies/assign` | Bind accounts to a pool or proxy (or all unbound) |
@@ -99,6 +117,8 @@ Authorization: Bearer <agent_api_key>
 - Success responses include `"ok": true`; errors are
   `{"ok": false, "error": "..."}` with an HTTP 4xx/5xx status.
 - Account references (`{uid}`) are WorkBuddy account UIDs (URL-encoded).
+  Platform account references (`{id}`) are `pa_...` account IDs from the
+  platform account store (URL-encoded).
 - Proxy references are proxy IDs or proxy names; pool references are pool IDs
   or pool names.
 - Proxy passwords are masked (`http://user:***@host:8080`); account rows never
@@ -168,11 +188,16 @@ curl -s -X POST "$POOL/agent/accounts/<uid>/liveness" \
     "pools": 2, "proxies": 5, "healthy_proxies": 4,
     "require_bound": false,
     "warnings": { "down": 1, "expired": 0, "expiring": 0, "waiting": 0, "blocked": 0 }
+  },
+  "providers": {
+    "total": 3, "healthy": 2, "cooling": 0,
+    "disabled": 1, "paused": 0, "proxy_blocked": 0
   }
 }
 ```
 
-`proxies` is `null` when no proxy pool is configured.
+`proxies` is `null` when no proxy pool is configured; `providers` is `null`
+when the platform account manager is not enabled.
 
 ## Accounts
 
@@ -254,10 +279,16 @@ start returns `422`.
 **This is how new accounts get into the server.** It is the only write path
 that creates/updates accounts and is shared with the panel's import endpoint.
 
-Body is JSON in either of the two credential formats the panel accepts:
+Body is JSON in either of the two WorkBuddy credential formats the panel
+accepts, or in the platform account format:
 
 - gateway auth export format (`auth` nested object or flat `accessToken` fields),
-- cockpit tools format (`uid`, `access_token`, `refresh_token`, `domain`, …).
+- cockpit tools format (`uid`, `access_token`, `refresh_token`, `domain`, …),
+- platform account records (`target` + `credential`, see
+  [Platform accounts](#platform-accounts-qwenwork-trae-qoder-raccoon)).
+
+An object with a `target` field goes to the platform account manager;
+everything else goes to the WorkBuddy pool. A batch can mix both kinds.
 
 The body can be:
 
@@ -269,12 +300,14 @@ Optional proxy routing:
 
 | field | where | description |
 | --- | --- | --- |
-| `proxy_pool` | JSON body (inside the wrapper) or `?proxy_pool=` query | Pool ID or name. Omit = domain default pool; `"-"` = no proxy binding. |
+| `proxy_pool` | JSON body (inside the wrapper) or `?proxy_pool=` query | Pool ID or name (WorkBuddy accounts only). Omit = domain default pool; `"-"` = no proxy binding. |
 
-There is **no** `proxy_id` / `proxy` option on import: imported accounts are
-placed in a pool and get a proxy from that pool's least-bound assignment. To
-pin an account to one specific proxy, import it first and then call
-`POST /agent/accounts/{uid}/proxy` (or `POST /agent/proxies/{id}/accounts`).
+There is **no** `proxy_id` / `proxy` option on WorkBuddy import: imported
+accounts are placed in a pool and get a proxy from that pool's least-bound
+assignment. To pin a WorkBuddy account to one specific proxy, import it first
+and then call `POST /agent/accounts/{uid}/proxy` (or
+`POST /agent/proxies/{id}/accounts`). Platform account records take `proxy_id`
+on the item instead.
 
 Response:
 
@@ -291,7 +324,18 @@ Response:
 }
 ```
 
-Rules and side effects (same as the panel import):
+When a batch contains platform accounts, the response also has
+`platform_accounts`:
+
+```json
+{
+  "where": "array 1[1]",
+  "target": "qwenwork:global",
+  "account_id": "pa_..."
+}
+```
+
+Rules and side effects for WorkBuddy items (same as the panel import):
 
 - Each credential is validated (`uid` must match `[A-Za-z0-9_-]{1,64}`),
   saved atomically into `auths/`, added to the pool and revived (old
@@ -324,6 +368,62 @@ curl -s -X POST "$POOL/agent/accounts/import" \
       }
     ],
     "proxy_pool": "cn"
+  }'
+```
+
+#### Platform accounts (QwenWork, Trae, Qoder, Raccoon)
+
+An item with a `target` field is imported through the platform account manager
+(the same `providers.AccountInput` structure as the admin endpoint
+`POST /panel/api/providers/import`):
+
+| field | type | description |
+| --- | --- | --- |
+| `target` | string | `qwenwork:cn`, `qwenwork:global`, `traework:cn`, `traecode:cn`, `qoder:cn`, `qoder:global` or `raccoon:cn` |
+| `name` | string | Display name (optional) |
+| `credential` | object | Provider credential (`uid`, `access_token`, `refresh_token`, `expires_at`, `machine_id`, …) |
+| `proxy_id` | string | Optional proxy ID or name to bind directly |
+| `groups`, `priority`, `disabled`, `paused`, `liveness_model`, `checkin_device_id`, `blocked_models` | | Same meaning as the admin endpoint |
+
+- Storage: platform accounts live in `<state_file dir>/providers.json`
+  (default `./data/providers.json`), shared by QwenWork, Trae, Qoder and
+  Raccoon. WorkBuddy credentials live in
+  `<auth_dir>/workbuddy-<uid>.json` (default `./auths/`).
+- `proxy_pool` in the wrapper applies to WorkBuddy accounts only. Platform
+  accounts use `proxy_id` on the item; otherwise they stay unbound (or use the
+  default route).
+- Each successful item appears in `platform_accounts` with its `where`
+  location, `target` and `account_id`. Re-importing the same identity updates
+  the existing account and returns the same `account_id`.
+- A `target` of `workbuddy:cn` / `workbuddy:global` is rejected: send
+  WorkBuddy credentials in the gateway or cockpit format without `target`.
+- Platform accounts can be mixed with WorkBuddy items in one batch.
+- Platform accounts can also be imported through the platform-only endpoint
+  `POST /agent/providers/accounts/import`; WorkBuddy credentials sent there are
+  skipped with an error pointing at `/agent/accounts/import`.
+- After import, manage them through
+  [Platform account management](#platform-account-management-qwenwork-trae-qoder-raccoon)
+  under `/agent/providers/accounts/*`.
+
+Example (QwenWork international):
+
+```bash
+curl -s -X POST "$POOL/agent/accounts/import" \
+  -H "x-api-key: $KEY" -H "Content-Type: application/json" \
+  -d '{
+    "accounts": [
+      {
+        "target": "qwenwork:global",
+        "name": "qwenwork main",
+        "credential": {
+          "uid": "u-1234",
+          "access_token": "at-...",
+          "refresh_token": "rt-...",
+          "machine_id": "m-...",
+          "expires_at": 1900000000
+        }
+      }
+    ]
   }'
 ```
 
@@ -395,13 +495,203 @@ Short answer: there is no `POST /agent/accounts`; push credentials with
 
 1. **Push credentials you already have** — export from another tool in
    gateway JSON or cockpit format, POST the array (optionally with
-   `proxy_pool`). The response tells you which entries were imported/skipped.
+   `proxy_pool`). For QwenWork / Trae / Qoder / Raccoon, POST records with
+   `target` + `credential` (and optional `proxy_id`); they land in
+   `data/providers.json` and come back in `platform_accounts`. The response
+   tells you which entries were imported/skipped.
 2. **Import into a pool** — pass `"proxy_pool":"<id or name>"` in the wrapper
    (or `?proxy_pool=` in the URL); accounts are registered and assigned a
    proxy from that pool. Use `"-"` to import without any proxy binding.
 3. **Pin / move to a lane** — after import, `POST /agent/accounts/{uid}/proxy`
    with `{"proxy_id":"..."}` / `{"pool":"..."}` / `{"unbind":true}`, or bulk
    with `POST /agent/proxies/{id}/accounts` / `POST /agent/proxies/assign`.
+
+## Platform account management (QwenWork, Trae, Qoder, Raccoon)
+
+Platform accounts live in `<state_file dir>/providers.json` (default
+`./data/providers.json`) and are addressed by their `pa_...` account ID. All
+endpoints below require the agent key and return English JSON with `ok`; no
+credential is ever returned. `501` when the platform account manager is not
+enabled.
+
+### Account object
+
+`GET /agent/providers/accounts` rows and the `account` field in other
+responses use this shape:
+
+```json
+{
+  "id": "pa_...",
+  "targets": ["qwenwork:global"],
+  "name": "qwenwork main",
+  "groups": ["g1"],
+  "priority": 0,
+  "status": "healthy",
+  "healthy": true,
+  "enabled": true,
+  "disabled": false,
+  "paused": false,
+  "cooling": false,
+  "cool_until": "2026-12-31T08:00:00Z",
+  "in_flight": 0,
+  "error": "",
+  "blocked_models": [],
+  "auto_blocked_models": [],
+  "liveness_model": "qwenwork:global:qwen3.8-flash",
+  "checkin_device_id": "",
+  "last_liveness": {},
+  "last_checkin": {},
+  "quota": { "snapshot": {}, "checked_at": "...", "error": "" },
+  "mobile_reward": {},
+  "proxy": { "proxy_id": "hk1", "proxy_name": "hk1", "url_masked": "http://user:***@host:8080", "exit_ip": "203.0.113.10" },
+  "has_proxy": true
+}
+```
+
+`status` values: `healthy`, `cooling`, `paused`, `proxy_blocked`,
+`disabled` (manual disable or runtime block; `error` explains runtime blocks).
+`disabled` is true for both manual and runtime disables; `manual_disabled`
+records the manual flag.
+
+### `GET /agent/providers/accounts`
+
+Query parameters:
+
+| param | description |
+| --- | --- |
+| `q` | Case-insensitive search over id, name, targets and groups |
+| `target` | Exact target filter, e.g. `qwenwork:global` |
+| `filter` | Comma-separated status filter: `enabled`, `disabled`, `healthy`, `cooling`, `paused`, `proxy_blocked`, `error` |
+| `sort` | `id` (default), `name`, `priority`, `in_flight`, `last_liveness`, `last_checkin` |
+| `order` | `asc` (default) or `desc` |
+| `page` / `limit` | Default `1` / `100`; `limit` is capped at `1000` |
+
+Response: `{"ok":true,"targets":[...],"rows":[...],"total":N,"page":1,"limit":100}`.
+
+### `GET /agent/providers/accounts/{id}`
+
+One platform account: `{"ok":true,"account":{...}}`. `404` if unknown.
+
+### `GET /agent/providers/usage`
+
+Platform account usage ledger rows: `{"ok":true,"usage":[...]}` (same rows as
+the admin `GET /panel/api/providers` response).
+
+### `POST /agent/providers/accounts/import`
+
+Platform-only import. Accepts the same body forms as
+`POST /agent/accounts/import` (single record, array, or
+`{"accounts":[...]}`) and the same `target` + `credential` records. WorkBuddy
+credentials are skipped with an error pointing at `/agent/accounts/import`.
+Response is the import summary, including `platform_accounts`.
+
+### `GET /agent/providers/accounts/{id}/quota`
+
+Refresh the quota snapshot. `?force=1` skips the one-minute cache. Response:
+
+```json
+{
+  "ok": true,
+  "alive": true,
+  "account": { "...": "..." },
+  "quota": { "snapshot": { "unit": "credits", "balance": 100 }, "checked_at": "...", "error": "" }
+}
+```
+
+Upstream failures keep the previous snapshot and report `alive:false` with the
+reason in `quota.error` (HTTP 200). `404` unknown account; `409` when the
+platform is disabled (`qwenwork.enabled=false`) or the account is busy.
+
+### `POST /agent/providers/accounts/{id}/check`
+
+Body (optional): `{"liveness":false,"model":""}`. Refreshes the quota
+(forced), and when `liveness` is true runs a real liveness chat test with
+`model` (defaults to the account's `liveness_model`). Returns the same fields
+as `/quota` plus `id`, `liveness`, `reply` and `liveness_error`. `501` when
+`liveness` is requested without the provider liveness chain.
+
+### `POST /agent/providers/accounts/check`
+
+Batch check (up to 3 concurrent). Body: `ids` (alias `uids`), `target`, or
+`all: true`; plus optional `liveness` and `model`. Response:
+`{"ok":true,"results":[{...}]}` where each result has the single-check shape
+(`ok:false` with `error` for unknown IDs).
+
+### `POST /agent/providers/accounts/{id}/liveness`
+
+Body: `{"model":"qwenwork:global:qwen3.8-flash"}`; when `model` is omitted the
+account's `liveness_model` is used. Response:
+`{"ok":true,"result":{...},"reply":"...","account":{...}}`. `400` when no
+model is available, `501` when the provider liveness chain is not configured,
+`422` when the test cannot be saved or started.
+
+### `POST /agent/providers/accounts/{id}/checkin`
+
+Run the daily check-in for one account (Trae mainland and QwenWork
+international support it). Response: `{"ok":true,"checkin":{...}}`. `404`
+unknown account; `422` platform does not support check-in; `409` / `502`
+upstream failure; `500` when the check-in completed but could not be saved.
+
+### `GET /agent/providers/accounts/{id}/models`
+
+Query: `target` (defaults to the account's first target) and `force=1`.
+Response: `{"ok":true,"target":"...","models":[...]}`. `400` when `target` is
+not one of the account's targets.
+
+### `POST /agent/providers/accounts/{id}/action`
+
+Account action (same semantics as the admin batch endpoint). Body:
+
+| field | description |
+| --- | --- |
+| `action` | `pause`, `resume`, `disable`, `revive`, `priority`, `join_group`, `leave_group`, `block_models`, `unblock_models`, `proxy`, `remove` |
+| `group` | Group ID for `join_group` / `leave_group` |
+| `priority` | Priority (-99..99) for `priority` |
+| `models` | Model names for `block_models` / `unblock_models` |
+| `proxy_id` / `proxy` | Proxy ID or name for `proxy` (empty = unbind) |
+
+Response: `{"ok":true,"account":{...}}`; `remove` returns
+`{"ok":true,"deleted":1,"id":"pa_..."}`.
+
+### `POST /agent/providers/accounts/{id}`
+
+Partial update of account settings; omitted fields keep their current value.
+Fields: `name`, `groups`, `priority`, `disabled`, `paused`, `blocked_models`,
+`liveness_model`, `checkin_device_id`, `proxy_id` (empty string unbinds).
+Response: `{"ok":true,"account":{...}}`. Validation matches the admin endpoint
+(proxy must exist, groups must exist, `liveness_model` must belong to the
+account's target, `checkin_device_id` is Trae mainland only).
+
+### `POST /agent/providers/accounts/{id}/proxy`
+
+Bind the account directly to one proxy (id or name): `{"proxy_id":"hk1"}` or
+`{"unbind":true}`. `proxy_pool` is not supported for platform accounts (there
+is no pool waiting queue for them): `{"pool":"..."}` returns `400`; use
+`proxy_id`. Response: `{"ok":true,"account":{...}}`. `501` when no proxy
+registry is configured.
+
+### `DELETE /agent/providers/accounts/{id}/proxy`
+
+Unbind the account's proxy: `{"ok":true,"account":{...}}`.
+
+### `DELETE /agent/providers/accounts/{id}`
+
+Remove one platform account from the store: `{"ok":true,"deleted":1,"id":"pa_..."}`.
+
+### `DELETE /agent/providers/accounts`
+
+Bulk removal. Body selectors (combined as a union): `ids` (alias `uids`),
+`target` (remove every account with that target), `all: true`. At least one
+selector is required, otherwise `400`.
+
+```json
+{ "ok": true, "deleted": 2, "failed": [{ "id": "pa_missing", "error": "Platform account not found" }] }
+```
+
+### `POST /agent/providers/accounts/{id}/raccoon/mobile-reward`
+
+Claim the one-time Raccoon mobile sign-in reward: `{"ok":true,"reward":{...}}`.
+`422` for non-Raccoon accounts.
 
 ## Proxies (egress lanes)
 
