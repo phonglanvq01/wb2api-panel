@@ -81,7 +81,7 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 			tr.stat = st
 		}
 		st.clientIP, st.userAgent = tr.clientIP, tr.userAgent
-		h.syncActiveTrace(tr)
+		h.syncActiveTraceStat(tr, st)
 	}
 	if exec != nil && exec.holdStat {
 		defer func() { exec.lastStat = st }()
@@ -188,6 +188,10 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	}
 	result, err := h.cfg.Providers.Execute(ctx, providers.Request{RequestID: requestID, SlotWait: slotWait, Target: target, Model: model, KeyID: usageKey, Session: sessKey, TurnKey: turnKey, TestAccountID: livenessFrom(r.Context()), Body: body, MaxRotate: maxRotate, Allow: func(t string, groups []string) bool {
 		return h.targetModelAllowed(ctx, t, model, groups, true)
+	}, OnAttempt: func(accountID, accountName, proxyName string) {
+		// 选到号即同步在途视图：实时路由页要显示这次请求落在哪个平台账号上，而不是「未知账号」。
+		st.uid, st.nick, st.proxy = accountID, accountName, proxyName
+		h.syncActiveTraceStat(requestTraceFrom(r), st)
 	}}, func(frame map[string]any) error {
 		if usage, ok := frame["usage"].(map[string]any); ok {
 			merged, _ := terminal["usage"].(map[string]any)
@@ -250,7 +254,7 @@ func (h *Handler) providerChat(w http.ResponseWriter, r *http.Request, body []by
 	st.totalTokens = result.PromptTokens + result.CompletionTokens
 	st.tokensKnown = result.TokensKnown
 	st.credit, st.hasCredit, st.creditUnit = result.Charge, result.ChargeKnown, result.Unit
-	h.syncActiveTrace(requestTraceFrom(r))
+	h.syncActiveTraceStat(requestTraceFrom(r), st)
 	if result.TokensKnown {
 		st.toks = int(result.CompletionTokens)
 		if p.key != nil {

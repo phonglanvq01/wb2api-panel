@@ -827,23 +827,33 @@ func gapText(d time.Duration) string {
 // syncActiveTrace 把请求的当前状态同步到在途实时视图（面板「实时路由」页），
 // 在模型解析、选号、密钥识别等节点调用；请求结束时由 Record 移除。
 func (h *Handler) syncActiveTrace(tr *requestTrace) {
+	h.syncActiveTraceStat(tr, nil)
+}
+
+// syncActiveTraceStat 同 syncActiveTrace，但允许传入尚未挂到 tr.stat 的统计对象：
+// 多候选顺延期间 tr.stat 由外层统一合并，在途视图仍应显示当前这一跳的模型与账号。
+// st 为 nil 时取 tr.stat。
+func (h *Handler) syncActiveTraceStat(tr *requestTrace, st *chatStat) {
 	if tr == nil || h.cfg.RequestLog == nil {
 		return
 	}
+	if st == nil {
+		st = tr.stat
+	}
 	h.cfg.RequestLog.UpdateRequest(tr.id, func(a *reqlog.ActiveRequest) {
-		if tr.stat != nil {
-			if tr.stat.model != "" {
-				a.Model = tr.stat.model
+		if st != nil {
+			if st.model != "" {
+				a.Model = st.model
 			}
-			if tr.stat.target != "" {
-				a.Target = tr.stat.target
+			if st.target != "" {
+				a.Target = st.target
 			}
-			if tr.stat.uid != "" {
-				a.AccountID = tr.stat.uid
-				a.Account = logfmt.Label(tr.stat.uid, tr.stat.nick)
-				a.Proxy = tr.stat.proxy
+			if st.uid != "" {
+				a.AccountID = st.uid
+				a.Account = logfmt.Label(st.uid, st.nick)
+				a.Proxy = st.proxy
 			}
-			a.Stream = tr.stat.mode == "stream"
+			a.Stream = st.mode == "stream"
 		}
 		if tr.apiKey != "" {
 			a.APIKey = tr.apiKey

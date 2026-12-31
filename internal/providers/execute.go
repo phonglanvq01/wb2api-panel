@@ -44,6 +44,8 @@ type Request struct {
 	MaxRotate     int
 	// Allow 每次选号和发出请求前重新读取密钥与分组权限。
 	Allow func(target string, groups []string) bool
+	// OnAttempt 选到账号后、发出请求前回调（账号 ID、显示名、代理名），供网关把当前落点同步进在途实时视图。
+	OnAttempt func(accountID, accountName, proxyName string)
 }
 
 type Result struct {
@@ -612,6 +614,9 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		result.ProxyID = a.ProxyID
 		result.ProxyName = m.proxyName(a.ProxyID)
 		result.Attempts++
+		if req.OnAttempt != nil {
+			req.OnAttempt(a.ID, a.Name, result.ProxyName)
+		}
 		var credential Credential
 		routed := ctx
 		if err == nil {

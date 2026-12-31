@@ -108,6 +108,14 @@ func (h *Handler) bridgeBody(w http.ResponseWriter, r *http.Request, format sdkt
 		writeBridgeError(w, format, http.StatusBadRequest, "invalid_request", "model is required")
 		return
 	}
+	// 请求记录：入口翻译与能力预筛的早期失败也要带上客户端模型名，
+	// 实时路由页的流量图才不会把这些请求显示成「未知模型」「未知账号」。
+	if tr := requestTraceFrom(r); tr != nil && tr.stat == nil {
+		st := newChatStat(tr.start, nil, peek.Stream)
+		st.model = peek.Model
+		tr.stat = st
+		h.syncActiveTraceStat(tr, st)
+	}
 	// 先路由再判断：Claude Code / Codex 不配模型时发的官方默认名靠路由规则落到上游模型（支持多目标有序候选链）。
 	cands, routed := h.routeModels(r.Context(), peek.Model)
 	if !routed || len(cands) == 0 {

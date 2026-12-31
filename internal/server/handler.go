@@ -1135,10 +1135,47 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 	}
 	peek.Model, peek.Stream = reqModel, reqStream
 
+	// 请求级统计：出口即打一行表格日志（多候选顺延中间跳由外层统一合并输出）。
+	// 在模型解析与密钥校验之前建立：权限不足等早期失败也把模型名记进请求记录与在途视图，
+	// 实时路由页的流量图才不会把这类请求显示成「未知模型」「未知账号」。
+	exec := candidateExecFrom(r.Context())
+	statStart := time.Now()
+	if exec != nil && !exec.reqStart.IsZero() {
+		statStart = exec.reqStart
+	}
+	st := newChatStat(statStart, body, peek.Stream)
+	rid := ""
+	if tr := requestTraceFrom(r); tr != nil {
+		rid = tr.id
+		if exec == nil || !exec.holdStat {
+			tr.stat = st
+		}
+		// 来源在 ServeHTTP 入口采集（此时才知道开关与请求头），此处转交给统计对象，
+		// 让 stdout 流水行与归档事件共用同一份来源值，两处不会漂移。
+		st.clientIP, st.userAgent = tr.clientIP, tr.userAgent
+		h.syncActiveTraceStat(tr, st)
+	}
+	// 调试模式（debug / WB2A_DEBUG）：请求首尾各一行，带 rid 方便与其它 DEBUG 行串起来。
+	debuglog.Printf("[chat] rid=%s start model=%s stream=%t body=%dB", rid, peek.Model, peek.Stream, len(body))
+	defer func() {
+		debuglog.Printf("[chat] rid=%s end model=%s stream=%t outcome=%s status=%d attempts=%d elapsed=%s",
+			rid, peek.Model, peek.Stream, st.outcome, st.status, st.attempts, time.Since(statStart).Round(time.Millisecond))
+	}()
+	if exec != nil && exec.holdStat {
+		defer func() { exec.lastStat = st }()
+	} else {
+		defer st.done()
+	}
+
 	resolved, target, native := h.targetModel(r.Context(), peek.Model)
 	if target != "" {
 		if !h.targetAllowed(r.Context(), target, nil, false) {
+			st.model = resolved
+			if !targets.WorkBuddy(target) {
+				st.target = target
+			}
 			writeOpenAIError(w, 403, "target_not_allowed", "密钥不允许使用该上游")
+			st.status, st.outcome = 403, reqlog.OutcomeHTTPError
 			return
 		}
 		if !targets.WorkBuddy(target) {
@@ -1147,6 +1184,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 		}
 		body = rewriteModel(body, resolved)
 		peek.Model = resolved
+		st.model = parseModelFromBody(body)
 	}
 
 	// 工具名名单：上游在没有 tools 的请求里会把工具调用吐成原生标记文本
@@ -1193,35 +1231,6 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 	modelRate := ""
 	if h.cfg.Upstream != nil {
 		modelRate = h.cfg.Upstream.ModelRate(realm, bareModel)
-	}
-
-	// 请求级统计：出口即打一行表格日志（多候选顺延中间跳由外层统一合并输出）。
-	exec := candidateExecFrom(r.Context())
-	statStart := time.Now()
-	if exec != nil && !exec.reqStart.IsZero() {
-		statStart = exec.reqStart
-	}
-	st := newChatStat(statStart, body, peek.Stream)
-	rid := ""
-	if tr := requestTraceFrom(r); tr != nil {
-		rid = tr.id
-		if exec == nil || !exec.holdStat {
-			tr.stat = st
-		}
-		// 来源在 ServeHTTP 入口采集（此时才知道开关与请求头），此处转交给统计对象，
-		// 让 stdout 流水行与归档事件共用同一份来源值，两处不会漂移。
-		st.clientIP, st.userAgent = tr.clientIP, tr.userAgent
-	}
-	// 调试模式（debug / WB2A_DEBUG）：请求首尾各一行，带 rid 方便与其它 DEBUG 行串起来。
-	debuglog.Printf("[chat] rid=%s start model=%s stream=%t body=%dB", rid, peek.Model, peek.Stream, len(body))
-	defer func() {
-		debuglog.Printf("[chat] rid=%s end model=%s stream=%t outcome=%s status=%d attempts=%d elapsed=%s",
-			rid, peek.Model, peek.Stream, st.outcome, st.status, st.attempts, time.Since(statStart).Round(time.Millisecond))
-	}()
-	if exec != nil && exec.holdStat {
-		defer func() { exec.lastStat = st }()
-	} else {
-		defer st.done()
 	}
 
 	// models.hidden：点名调用被藏起来的模型直接拒，不选号、不发上游（只藏列表不够，知道名字照样能调）。
@@ -1627,7 +1636,7 @@ func (h *Handler) serveSingleModelChat(w http.ResponseWriter, r *http.Request, b
 			// 跨域选号：日志与请求记录写实际服务的域，看得出这次落在国内版还是国际版
 			st.model = acct.Realm() + ":" + bareModel
 		}
-		h.syncActiveTrace(requestTraceFrom(r))
+		h.syncActiveTraceStat(requestTraceFrom(r), st)
 		tried[acct.UID] = true
 		if !h.workbuddyAccountAllowed(r.Context(), acct.UID, bareModel) {
 			continue

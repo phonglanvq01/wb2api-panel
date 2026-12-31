@@ -1052,3 +1052,40 @@ func TestAvailabilityAndValidateChat(t *testing.T) {
 		t.Fatalf("自动屏蔽该模型后应为 AvailabilityNone, got %v", got)
 	}
 }
+
+// 选到号后立即回调 OnAttempt（在途实时视图同步账号用），换号重试逐次回调。
+func TestExecuteOnAttemptCallback(t *testing.T) {
+	m, f := testManager(t, "")
+	first, err := m.Import(context.Background(), AccountInput{Target: "qoder:cn", Name: "甲号", Credential: Credential{UID: "one", UserType: "teams", AccessToken: "token", ExpiresAt: time.Now().Add(time.Hour).Unix()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.Import(context.Background(), AccountInput{Target: "qoder:cn", Name: "乙号", Credential: Credential{UID: "two", UserType: "teams", AccessToken: "token", ExpiresAt: time.Now().Add(time.Hour).Unix()}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var attempts []string
+	f.chat = func(_ context.Context, _ string, _ Credential, _ string, emit func(map[string]any) error) error {
+		if len(attempts) == 1 {
+			return &Error{Status: 429, Code: "rate_limited", Retry: true}
+		}
+		return emit(chunk("model", map[string]any{}, "stop", map[string]any{"prompt_tokens": 1.0, "completion_tokens": 1.0}))
+	}
+	_, err = m.Execute(context.Background(), Request{
+		Target: "qoder:cn", Model: "model", Body: []byte(plainChat),
+		OnAttempt: func(id, name, proxy string) { attempts = append(attempts, id+"|"+name) },
+	}, discardFrame)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(attempts) != 2 {
+		t.Fatalf("应逐次回调两次: %v", attempts)
+	}
+	seen := map[string]bool{}
+	for _, a := range attempts {
+		seen[a] = true
+	}
+	if !seen[first+"|甲号"] || !seen[second+"|乙号"] {
+		t.Fatalf("回调账号不对: %v（%s %s）", attempts, first, second)
+	}
+}
