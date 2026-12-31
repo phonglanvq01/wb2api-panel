@@ -127,3 +127,24 @@ describe('实时路由流量拓扑', () => {
     expect(t.accountLinks).toHaveLength(LIVE_MAX_NODES)
   })
 })
+
+describe('实时路由流量拓扑：还没选到号的请求', () => {
+  it('在途排队等空闲账号时账号列退回目标名，不显示「未知账号」', () => {
+    const t = buildLiveTopology([], [
+      inFlight({ request_id: 'q1', api_key: 'ffff', user_agent: 'kimi-code-desktop/1.8.1', model: 'qwenwork:global:kimi-k3.1-pro', target: 'qwenwork:global' }),
+    ])
+    expect(t.accounts.map((n) => [n.id, n.label, n.live])).toEqual([['qwenwork:global', 'qwenwork:global', 1]])
+    expect(t.accountLinks).toEqual([{ from: 'qwenwork:global:kimi-k3.1-pro', to: 'qwenwork:global', count: 1, fail: 0 }])
+  })
+
+  it('没选中号的失败记录（账号记为 "-"）也退回目标名，没有目标才落到「未知账号」', () => {
+    const t = buildLiveTopology([
+      recent({ request_id: 'f1', model: 'qwenwork:global:kimi-k3.1-pro', target: 'qwenwork:global', account: '-', ok: false, outcome: 'http_error', status: 503 }),
+      recent({ request_id: 'f2', model: 'glm-5.2', account: '-', ok: false, outcome: 'http_error', status: 503 }),
+    ], [])
+    expect(t.accounts.map((n) => [n.id, n.label, n.count])).toEqual([
+      ['qwenwork:global', 'qwenwork:global', 1],
+      ['未知账号', '未知账号', 1],
+    ])
+  })
+})

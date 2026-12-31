@@ -158,8 +158,11 @@ export function buildLiveTopology(recent: LiveRecent[], inFlight: LiveInFlight[]
   const record = (r: { model?: string; target?: string; account?: string; account_id?: string; api_key?: string; client_ip?: string; user_agent?: string }, failed: boolean, live: boolean) => {
     const c = liveClient(r)
     const mId = r.model || r.target || '未知模型'
-    const aId = r.account_id || r.account || '未知账号'
-    const aLabel = r.account || r.account_id || '未知账号'
+    // 还没选到号的请求（排队等空闲账号，或没选中号的失败记录，后端把账号记成 "-"）：
+    // 账号列退回目标名，不再显示成「未知账号」或一个没有意义的 "-" 节点。
+    const account = r.account && r.account !== '-' ? r.account : ''
+    const aId = r.account_id || account || r.target || '未知账号'
+    const aLabel = account || r.account_id || r.target || '未知账号'
     touch(clients, c.id, c.label, failed, live)
     touch(models, mId, mId, failed, live)
     touch(accounts, aId, aLabel, failed, live)
