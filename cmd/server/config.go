@@ -243,8 +243,8 @@ type Config struct {
 		// 对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、
 		// 面板的额度 / 测活 / 签到 / 模型目录请求直接返回已关闭（登录授权不受此开关限制，仍可手动添加账号）。热生效。
 		Enabled bool `json:"enabled"`
-		// LivenessEnabled 千问办公定时测活开关。缺省 true；显式 "liveness_enabled": false 时定时测活（含冷却探测）
-		// 跳过千问办公账号，不影响其它平台，也不影响面板手动单号 / 批量测活。热生效。
+		// LivenessEnabled 千问办公测活开关。缺省 true；显式 "liveness_enabled": false 时千问办公账号不再执行任何测活
+		// （定时测活、冷却探测与面板／agent 手动单号、批量测活全部拒绝），不影响其它平台。热生效。
 		LivenessEnabled bool `json:"liveness_enabled"`
 	} `json:"qwenwork"`
 

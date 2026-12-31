@@ -80,8 +80,8 @@ func (h *Handler) testProviderAccount(ctx context.Context, id, model string, sch
 	if !h.loadLive().QwenWorkEnabled && targets.QwenWork(target) {
 		return out, providers.ErrQwenWorkDisabled
 	}
-	if scheduled && targets.QwenWork(target) && !h.loadLive().QwenWorkLiveness {
-		return out, fmt.Errorf("千问办公定时测活已关闭（qwenwork.liveness_enabled=false）")
+	if targets.QwenWork(target) && !h.loadLive().QwenWorkLiveness {
+		return out, fmt.Errorf("千问办公测活已关闭（qwenwork.liveness_enabled=false）")
 	}
 	if _, hidden := h.loadLive().HiddenModels[targets.Public(target, native)]; hidden {
 		return out, fmt.Errorf("模型已被网关隐藏")

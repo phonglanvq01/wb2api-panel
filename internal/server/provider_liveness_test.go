@@ -199,7 +199,7 @@ func TestProviderLivenessUsesChatLogsUsageAndPersistsResult(t *testing.T) {
 	}
 }
 
-// 千问办公定时测活开关（qwenwork.liveness_enabled=false）：定时测活跳过千问办公账号且不出站；手动测活不受限。
+// 千问办公测活开关（qwenwork.liveness_enabled=false）：定时测活与手动测活都拒绝千问办公账号且不出站。
 func TestProviderLivenessQwenWorkSwitch(t *testing.T) {
 	var calls atomic.Int32
 	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
@@ -222,7 +222,10 @@ func TestProviderLivenessQwenWorkSwitch(t *testing.T) {
 	if _, err := h.testProviderAccount(context.Background(), id, "qwenwork:global:model", true); err == nil || !strings.Contains(err.Error(), "qwenwork.liveness_enabled=false") {
 		t.Fatalf("定时测活应被千问办公开关跳过: %v", err)
 	}
+	if _, err := h.TestProviderAccount(context.Background(), id, "qwenwork:global:model"); err == nil || !strings.Contains(err.Error(), "qwenwork.liveness_enabled=false") {
+		t.Fatalf("手动测活应被千问办公开关拒绝: %v", err)
+	}
 	if calls.Load() != 0 {
-		t.Fatalf("关闭千问办公定时测活后不应有上游请求: %d", calls.Load())
+		t.Fatalf("关闭千问办公测活后不应有上游请求: %d", calls.Load())
 	}
 }

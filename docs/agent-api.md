@@ -623,7 +623,10 @@ Body: `{"model":"qwenwork:global:qwen3.8-flash"}`; when `model` is omitted the
 account's `liveness_model` is used. Response:
 `{"ok":true,"result":{...},"reply":"...","account":{...}}`. `400` when no
 model is available, `501` when the provider liveness chain is not configured,
-`422` when the test cannot be saved or started.
+`422` when the test cannot be saved or started. QwenWork targets are rejected
+without any upstream request while `qwenwork.enabled=false` or
+`qwenwork.liveness_enabled=false` (`/check` reports the same in
+`liveness_error`).
 
 ### `POST /agent/providers/accounts/{id}/checkin`
 

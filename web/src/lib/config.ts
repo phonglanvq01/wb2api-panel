@@ -154,8 +154,8 @@ export const CONFIG_TABS: ConfigTab[] = [
         fields: [
           toggle('qwenwork_enabled', ['qwenwork', 'enabled'], '启用千问办公',
             '关闭后网关不再向 qwenwork:* 上游发任何请求：对话派发直接拒绝（/v1/models 不再列出千问办公模型）、后台任务（签到 / 测活）跳过千问办公账号、面板的额度 / 测活 / 签到 / 模型目录请求直接返回已关闭；登录授权不受限制，仍可手动添加账号；保存即生效'),
-          toggle('qwenwork_liveness_enabled', ['qwenwork', 'liveness_enabled'], '千问办公定时测活',
-            '关闭后定时测活（冷却探测）跳过千问办公账号，其它平台不受影响；面板手动单号 / 批量测活仍可用；保存即生效'),
+          toggle('qwenwork_liveness_enabled', ['qwenwork', 'liveness_enabled'], '千问办公测活',
+            '关闭后千问办公账号不再执行任何测活（定时测活、冷却探测与面板手动单号 / 批量测活全部拒绝），其它平台不受影响；保存即生效'),
         ],
       },
       {

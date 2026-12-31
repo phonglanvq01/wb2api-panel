@@ -242,6 +242,7 @@ var exactEN = map[string]string{
 	"千问办公模型缺少上游标识":                                                   "QwenWork model lacks an upstream key",
 	"千问办公模型缺少目录信息":                                                   "QwenWork model lacks catalog information",
 	"千问办公每次请求只返回一条回答":                                                "QwenWork returns only one answer per request",
+	"千问办公测活已关闭（qwenwork.liveness_enabled=false）":                     "QwenWork liveness is disabled (qwenwork.liveness_enabled=false)",
 	"千问办公用户或设备标识格式无效":                                                "QwenWork user or device identifier format is invalid",
 	"千问办公续期未返回有效设备凭据":                                                "QwenWork refresh did not return valid device credentials",
 	"千问办公缺少刷新令牌，请重新授权":                                               "QwenWork refresh token is missing; please re-authorize",
