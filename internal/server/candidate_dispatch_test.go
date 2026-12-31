@@ -6,6 +6,7 @@ package server
 
 import (
 	"bytes"
+	"context"
 	"encoding/json"
 	"fmt"
 	"io"
@@ -839,5 +840,22 @@ func TestCandidateMultiTargetSearchRouting(t *testing.T) {
 	}
 	if err := json.Unmarshal(rec.Body.Bytes(), &msgResp); err != nil || msgResp.Model != "smart-search" {
 		t.Fatalf("/v1/search/messages leaked internal target model: got %q (err=%v)", msgResp.Model, err)
+	}
+}
+
+func TestCandidateAllowsFallbackOnUpstreamAuthExpired401(t *testing.T) {
+	cw := newCandidateWriter(httptest.NewRecorder())
+	cw.status = http.StatusUnauthorized
+	_, _ = cw.buf.WriteString(`{"error":{"code":"qwenwork_auth_expired","message":"登录态已失效"}}`)
+	if shouldAbortCandidateFallback(context.Background(), cw, []plannedCandidate{{raw: "m2"}}) {
+		t.Fatal("上游账号 401 登录失效不应阻断候选模型顺延")
+	}
+
+	// 客户端密钥自身 401（invalid_api_key 等）仍须立即中止，不放大到其他候选。
+	cw2 := newCandidateWriter(httptest.NewRecorder())
+	cw2.status = http.StatusUnauthorized
+	_, _ = cw2.buf.WriteString(`{"error":{"code":"invalid_api_key","message":"missing or invalid API key"}}`)
+	if !shouldAbortCandidateFallback(context.Background(), cw2, []plannedCandidate{{raw: "m2"}}) {
+		t.Fatal("客户端鉴权 401 应阻断候选顺延")
 	}
 }

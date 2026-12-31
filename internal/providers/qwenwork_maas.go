@@ -807,14 +807,22 @@ func (q *QwenWork) qwenworkMaasExchange(ctx context.Context, current *qwenworkMa
 	return &next, true
 }
 
-// qwenworkRefreshCredential 在 401 时借用执行上下文里的一次性刷新回调（与 Qoder 排队续期同一机制）。
+// qwenworkRefreshCredential 在 401 时借用执行上下文里的刷新回调，强制续期设备凭据（忽略本地未到期缓存）。
 func qwenworkRefreshCredential(ctx context.Context, c Credential) (Credential, bool) {
-	refresh, ok := ctx.Value(credentialRefreshKey{}).(func(context.Context) (Credential, error))
-	if !ok || refresh == nil {
+	refresh, ok := ctx.Value(credentialRefreshKey{}).(credentialRefreshFunc)
+	if ok {
+		fresh, err := refresh(ctx, true, c.AccessToken)
+		if err == nil && fresh.AccessToken != "" {
+			return fresh, true
+		}
 		return c, false
 	}
-	fresh, err := refresh(ctx)
-	if err != nil {
+	legacy, ok := ctx.Value(credentialRefreshKey{}).(func(context.Context) (Credential, error))
+	if !ok || legacy == nil {
+		return c, false
+	}
+	fresh, err := legacy(ctx)
+	if err != nil || fresh.AccessToken == "" {
 		return c, false
 	}
 	return fresh, true
@@ -986,6 +994,9 @@ func qwenworkMaasConsume(ctx context.Context, resp *http.Response, anthropic boo
 			body["message"] = v
 		}
 		err := qwenworkFailure(qwenworkIntl, status, body)
+		if err.RetryAfter <= 0 {
+			err.RetryAfter = parseRetryAfterHeader(resp.Header.Get("retry-after"))
+		}
 		log.Printf("qwenwork maas chat failed: status=%d body=%s", status, logfmt.Truncate(string(raw), 300))
 		return false, err
 	}

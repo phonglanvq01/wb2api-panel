@@ -29,6 +29,9 @@ type attemptRecord struct {
 	Delta      Usage    `json:"usage"`
 	BindingKey string   `json:"binding_key,omitempty"`
 	Binding    *Binding `json:"binding,omitempty"`
+	// BindingClearKey 非空且非本 attempt 新绑定时，删除该会话旧绑定（如绑定号鉴权失败），
+	// 防止会话继续粘在已失效的账号上。
+	BindingClearKey string `json:"binding_clear_key,omitempty"`
 }
 
 type activitySnapshot struct {
@@ -200,6 +203,8 @@ func (m *Manager) applyAttempt(e attemptRecord) {
 	}
 	if e.Binding != nil {
 		m.data.Bindings[e.BindingKey] = *e.Binding
+	} else if e.BindingClearKey != "" {
+		delete(m.data.Bindings, e.BindingClearKey)
 	}
 }
 

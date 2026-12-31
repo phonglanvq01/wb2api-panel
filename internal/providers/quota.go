@@ -161,6 +161,17 @@ func (m *Manager) Quota(ctx context.Context, id string, force bool) (QuotaStatus
 			status = QuotaStatus{Snapshot: account.Quota, CheckedAt: time.Now()}
 			if err == nil {
 				snapshot.FetchedAt = status.CheckedAt
+				// 以刚查到的真实额度刷新运行时配额冷却：恢复额度立即解除冷却，仍超额则对齐重置时间。
+				rt.quotaCoolUntil = time.Time{}
+				if snapshot.Exceeded != nil && *snapshot.Exceeded {
+					d := quotaAccountCoolDefault
+					if !snapshot.RefreshAt.IsZero() {
+						if untilReset := snapshot.RefreshAt.Sub(status.CheckedAt); untilReset > 0 {
+							d = clampQuotaCool(untilReset)
+						}
+					}
+					rt.quotaCoolUntil = status.CheckedAt.Add(d)
+				}
 				for i := range m.data.Accounts {
 					if m.data.Accounts[i].ID == id {
 						m.data.Accounts[i].Quota = &snapshot

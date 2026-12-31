@@ -122,6 +122,8 @@ func (q *Qoder) queueStatus(ctx context.Context, target string, c Credential, bo
 
 type credentialRefreshKey struct{}
 
+type credentialRefreshFunc func(ctx context.Context, force bool, usedToken string) (Credential, error)
+
 func checkQueuedDispatch(ctx context.Context) error {
 	if check, ok := ctx.Value(dispatchCheckKey{}).(func() error); ok {
 		return check()
@@ -133,11 +135,14 @@ func refreshQueuedCredential(ctx context.Context, c Credential) (Credential, err
 	if c.AccessToken != "" && (c.ExpiresAt == 0 || c.ExpiresAt > time.Now().Add(5*time.Minute).Unix()) {
 		return c, nil
 	}
-	refresh, ok := ctx.Value(credentialRefreshKey{}).(func(context.Context) (Credential, error))
-	if !ok {
-		return c, nil
+	if refresh, ok := ctx.Value(credentialRefreshKey{}).(credentialRefreshFunc); ok {
+		return refresh(ctx, false, c.AccessToken)
 	}
-	return refresh(ctx)
+	// 兼容直接注入 func(context.Context) (Credential, error) 的调用方（测试/外部扩展）。
+	if refresh, ok := ctx.Value(credentialRefreshKey{}).(func(context.Context) (Credential, error)); ok {
+		return refresh(ctx)
+	}
+	return c, nil
 }
 
 func (q *Qoder) waitQueue(ctx context.Context, target string, c *Credential, body map[string]any, status qoderQueueStatus) error {

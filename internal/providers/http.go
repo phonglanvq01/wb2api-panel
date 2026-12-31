@@ -27,6 +27,12 @@ type Error struct {
 	Code           string
 	Retry          bool
 	ModelForbidden bool
+	// QuotaExhausted 表示本次失败源于额度/积分耗尽（区别于瞬时限流或参数错误），供选号与冷却决策使用。
+	QuotaExhausted bool
+	// QuotaScope 额度耗尽的作用范围："model" 仅当前模型受限；"account"（或空）整号积分/额度耗尽。
+	QuotaScope string
+	// RetryAfter 上游建议的重试等待时长（retryAfterSeconds / retry-after 头），0 表示未提供。
+	RetryAfter     time.Duration
 	Message        string
 	InternalReason string
 	// Body 保留非 2xx 响应的 JSON 体，供平台适配器按自家语义再分类；不对外输出。

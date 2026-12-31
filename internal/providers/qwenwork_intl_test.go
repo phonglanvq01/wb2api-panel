@@ -231,7 +231,7 @@ func TestQwenWorkIntlFailureClassification(t *testing.T) {
 		{"80413 图片超限", 200, `{"code":80413}`, 400, "invalid_request", false},
 		{"48716 安全拦截", 200, `{"code":48716}`, 400, "content_filter", false},
 		{"47902 运行时限制", 200, `{"code":47902}`, 400, "runtime_limit", false},
-		{"48713 模型不可用", 200, `{"code":48713}`, 403, "model_unavailable", false},
+		{"48713 模型额度/套餐不可用", 200, `{"code":48713}`, 429, "qwenwork_quota_limited", true},
 		{"404 模型不存在", 200, `{"code":404}`, 404, "model_not_found", false},
 		{"430 参数非法", 200, `{"code":430}`, 400, "qwenwork_request_rejected", false},
 		{"113 限流", 200, `{"code":113}`, 429, "qwenwork_rate_limited", true},
@@ -252,12 +252,12 @@ func TestQwenWorkIntlFailureClassification(t *testing.T) {
 			t.Fatalf("%s: got %+v", tc.name, got)
 		}
 	}
-	var forbidden *Error
+	var quotaModelErr *Error
 	var body map[string]any
 	_ = json.Unmarshal([]byte(`{"code":48713}`), &body)
-	forbidden = qwenworkFailure(qwenworkIntl, 200, body)
-	if !forbidden.ModelForbidden {
-		t.Fatalf("48713 应触发模型屏蔽: %+v", forbidden)
+	quotaModelErr = qwenworkFailure(qwenworkIntl, 200, body)
+	if !quotaModelErr.QuotaExhausted || quotaModelErr.QuotaScope != "model" || quotaModelErr.ModelForbidden {
+		t.Fatalf("48713 应按单模型额度不足处理（不做持久模型屏蔽）: %+v", quotaModelErr)
 	}
 }
 

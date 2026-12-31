@@ -544,19 +544,27 @@ func qwenworkRequestError(ed qwenworkEdition, err error) error {
 		return e
 	}
 	if e.Body != nil {
-		return qwenworkFailure(ed, e.Status, e.Body)
+		mapped := qwenworkFailure(ed, e.Status, e.Body)
+		if mapped.RetryAfter <= 0 && e.Header != nil {
+			mapped.RetryAfter = parseRetryAfterHeader(e.Header.Get("retry-after"))
+		}
+		return mapped
+	}
+	ra := time.Duration(0)
+	if e.Header != nil {
+		ra = parseRetryAfterHeader(e.Header.Get("retry-after"))
 	}
 	switch e.Code {
 	case "10605", "qwenwork_model_busy":
-		return &Error{Status: 503, Code: "qwenwork_model_busy", Retry: true, Message: "千问办公 模型正在排队，请稍后重试"}
+		return &Error{Status: 503, Code: "qwenwork_model_busy", Retry: true, RetryAfter: ra, Message: "千问办公 模型正在排队，请稍后重试"}
 	case "105", "qwenwork_auth_expired":
 		return &Error{Status: 401, Code: "qwenwork_auth_expired", Message: "千问办公 登录态已失效，请续期或重新授权"}
 	case "qwenwork_balance_insufficient":
-		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, Message: "千问办公 积分余额不足"}
+		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, QuotaExhausted: true, QuotaScope: "account", RetryAfter: ra, Message: "千问办公 积分余额不足"}
 	case "qwenwork_quota_limited":
-		return &Error{Status: 429, Code: "qwenwork_quota_limited", Retry: true, Message: "千问办公 当前账号额度不足或套餐不支持该模型"}
+		return &Error{Status: 429, Code: "qwenwork_quota_limited", Retry: true, QuotaExhausted: true, QuotaScope: "model", RetryAfter: ra, Message: "千问办公 当前账号额度不足或套餐不支持该模型"}
 	case "qwenwork_rate_limited":
-		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, Message: "千问办公 请求过于频繁，请稍后重试"}
+		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, RetryAfter: ra, Message: "千问办公 请求过于频繁，请稍后重试"}
 	case "qwenwork_forbidden":
 		return &Error{Status: 403, Code: "qwenwork_forbidden", Retry: true, Message: "千问办公 拒绝访问，请确认当前账号的地区与模型权限"}
 	case "qwenwork_request_rejected":
@@ -568,11 +576,11 @@ func qwenworkRequestError(ed qwenworkEdition, err error) error {
 	case e.Status == http.StatusUnauthorized:
 		return &Error{Status: 401, Code: "qwenwork_auth_expired", Message: "千问办公 登录态已失效，请续期或重新授权"}
 	case e.Status == http.StatusPaymentRequired:
-		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, Message: "千问办公 积分余额不足"}
+		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, QuotaExhausted: true, QuotaScope: "account", RetryAfter: ra, Message: "千问办公 积分余额不足"}
 	case e.Status == http.StatusForbidden:
-		return &Error{Status: 403, Code: "qwenwork_forbidden", Retry: true, Message: "千问办公 拒绝访问，请确认当前账号的地区与模型权限"}
+		return &Error{Status: 403, Code: "qwenwork_forbidden", Retry: true, RetryAfter: ra, Message: "千问办公 拒绝访问，请确认当前账号的地区与模型权限"}
 	case e.Status == http.StatusTooManyRequests:
-		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, Message: "千问办公 请求过于频繁，请稍后重试"}
+		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, RetryAfter: ra, Message: "千问办公 请求过于频繁，请稍后重试"}
 	case e.Status == http.StatusBadRequest || e.Status == http.StatusRequestEntityTooLarge || e.Status == http.StatusUnprocessableEntity:
 		return &Error{Status: 400, Code: "qwenwork_request_rejected", Message: "千问办公拒绝了当前请求参数，请核对模型和输入"}
 	case e.Status >= 500:
@@ -1476,7 +1484,11 @@ func qwenworkFailure(ed qwenworkEdition, status int, body map[string]any) *Error
 	qwenworkScanSignals(body, 0, &sig)
 	lower := strings.ToLower(sig.text)
 	hasCode := func(code int64) bool { return slices.Contains(sig.codes, code) }
-	bodyCode := text(body["code"])
+	bodyCode := strings.ToLower(text(body["code"]))
+	if nested := object(body["error"]); nested != nil && bodyCode == "" {
+		bodyCode = strings.ToLower(text(nested["code"]))
+	}
+	providerCode := strings.ToLower(text(body["providerCode"]))
 	creditCodes := qwenworkCNQuotaCodes
 	if intl {
 		creditCodes = qwenworkIntlCreditCodes
@@ -1496,8 +1508,9 @@ func qwenworkFailure(ed qwenworkEdition, status int, body map[string]any) *Error
 			}
 		}
 	}
-	balanceWords := []string{"积分余额不足", "余额不足", "积分不足", "credits exhausted", "credit exhausted", "credit balance", "insufficient balance", "insufficient credit"}
-	quotaWords := []string{"pricingurl", "insufficient", "no_quota", "quota_exceed", "exceed_quota", "credits exhausted", "credit balance", "usage limit", "plan limit", "subscription expired", "trial expired", "upgrade plan"}
+	balanceWords := []string{"积分余额不足", "余额不足", "积分不足", "credits exhausted", "credit exhausted", "credit balance", "insufficient balance", "insufficient credit",
+		"balance_insufficient", "credit_exhausted", "credits_exhausted", "insufficient_credit", "insufficient_quota"}
+	quotaWords := []string{"pricingurl", "insufficient", "no_quota", "quota_exceed", "quota_exhausted", "exceed_quota", "credits exhausted", "credit balance", "usage limit", "plan limit", "subscription expired", "trial expired", "upgrade plan"}
 	if intl {
 		quotaWords = []string{"pricingurl", "insufficient", "no_quota", "quota_exceed", "exceed_quota", "credit exhausted", "insufficient credit", "upgrade required", "subscription required", "plan does not support", "trial expired"}
 	}
@@ -1521,20 +1534,23 @@ func qwenworkFailure(ed qwenworkEdition, status int, body map[string]any) *Error
 	case intl && qwenworkHasAnyCode(sig.codes, 47902, 47903, 47904, 99401, 99402):
 		return &Error{Status: 400, Code: "runtime_limit", Message: "千问办公 运行时长或调用次数达到限制"}
 	case intl && hasCode(48713):
-		return &Error{Status: 403, Code: "model_unavailable", ModelForbidden: true, Message: "当前账号暂无可用额度或套餐不支持该模型", InternalReason: "code=48713"}
+		// 官方文案同时包含"暂无可用额度"与"套餐不支持该模型"：不持久屏蔽模型，只按当前模型额度不足做运行时冷却，
+		// 冷却结束后自动恢复尝试，避免临时额度耗尽导致模型被永久锁死。
+		return &Error{Status: 429, Code: "qwenwork_quota_limited", Retry: true, QuotaExhausted: true, QuotaScope: "model", RetryAfter: retryFromSignals(sig), Message: "千问办公 当前账号暂无可用额度或套餐不支持该模型", InternalReason: "code=48713"}
 	case intl && hasCode(404):
 		return &Error{Status: 404, Code: "model_not_found", Message: "千问办公 未找到该模型"}
 	case intl && qwenworkHasAnyCode(sig.codes, 400, 409, 415, 422, 430):
 		return &Error{Status: 400, Code: "qwenwork_request_rejected", Message: "千问办公拒绝了当前请求参数，请核对模型和输入"}
 	case sig.content:
 		return &Error{Status: 400, Code: "content_filter", Message: "千问办公拒绝了当前内容或请求参数"}
-	case status == 402 || bodyCode == "qwenwork_balance_insufficient" || text(body["providerCode"]) == "qwenwork_balance_insufficient" ||
+	case status == 402 || bodyCode == "qwenwork_balance_insufficient" || providerCode == "qwenwork_balance_insufficient" ||
+		bodyCode == "balance_insufficient" || providerCode == "balance_insufficient" || bodyCode == "credit_exhausted" || bodyCode == "credits_exhausted" ||
 		qwenworkContainsAny(lower, balanceWords...) || (intl && qwenworkHasAnyCode(sig.codes, qwenworkIntlCreditCodes...)):
-		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, Message: "千问办公 积分余额不足"}
+		return &Error{Status: 402, Code: "qwenwork_balance_insufficient", Retry: true, QuotaExhausted: true, QuotaScope: "account", RetryAfter: retryFromSignals(sig), Message: "千问办公 积分余额不足"}
 	case (!intl && qwenworkHasAnyCode(sig.codes, qwenworkCNQuotaCodes...)) || bodyCode == "qwenwork_quota_limited" || qwenworkContainsAny(lower, quotaWords...):
-		return &Error{Status: 429, Code: "qwenwork_quota_limited", Retry: true, Message: "千问办公 当前账号额度不足或套餐不支持该模型"}
+		return &Error{Status: 429, Code: "qwenwork_quota_limited", Retry: true, QuotaExhausted: true, QuotaScope: "model", RetryAfter: retryFromSignals(sig), Message: "千问办公 当前账号额度不足或套餐不支持该模型"}
 	case status == 429 || bodyCode == "qwenwork_rate_limited" || (intl && hasCode(113)) || strings.Contains(lower, "rate limit") || strings.Contains(lower, "too many"):
-		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, Message: "千问办公 请求过于频繁，请稍后重试"}
+		return &Error{Status: 429, Code: "qwenwork_rate_limited", Retry: true, RetryAfter: retryFromSignals(sig), Message: "千问办公 请求过于频繁，请稍后重试"}
 	case status == 401 && (intl || upstream == 0):
 		return &Error{Status: 401, Code: "qwenwork_auth_expired", Message: "千问办公 登录态已失效，请续期或重新授权"}
 	case sig.content || (status >= 400 && qwenworkContainsAny(lower, "blocked by security policy", "unapproved channel", "illegal api invocation")):
@@ -1553,6 +1569,34 @@ func qwenworkFailure(ed qwenworkEdition, status int, body map[string]any) *Error
 		code = status
 	}
 	return &Error{Status: code, Code: "qwenwork_upstream_error", Retry: code >= 500, Message: "千问办公 上游请求未完成或返回了无效结果"}
+}
+
+func retryFromSignals(sig qwenworkSignals) time.Duration {
+	if sig.retry > 0 {
+		// retryAfterSeconds / waitTime 单位均为秒
+		return time.Duration(sig.retry) * time.Second
+	}
+	return 0
+}
+
+func parseRetryAfterHeader(raw string) time.Duration {
+	raw = strings.TrimSpace(raw)
+	if raw == "" {
+		return 0
+	}
+	if n, err := strconv.Atoi(raw); err == nil {
+		if n > 0 {
+			return time.Duration(n) * time.Second
+		}
+		return 0
+	}
+	if at, err := http.ParseTime(raw); err == nil {
+		d := time.Until(at)
+		if d > 0 {
+			return d
+		}
+	}
+	return 0
 }
 
 func qwenworkHasAnyCode(codes []int64, targets ...int64) bool {

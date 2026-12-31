@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log"
 	"math"
+	"net/http"
 	"slices"
 	"strings"
 	"time"
@@ -38,10 +39,11 @@ type Request struct {
 	TurnKey   string
 	RequestID string
 	SlotWait  *time.Duration // 从配置取得本地排队预算。
+	// MaxRotate 单次会话最多尝试账号数；默认 3。
+	MaxRotate int
 	// TestAccountID 仅供管理员单号测活：固定账号、只试一次、不读写粘性绑定。
 	TestAccountID string
 	Body          []byte
-	MaxRotate     int
 	// Allow 每次选号和发出请求前重新读取密钥与分组权限。
 	Allow func(target string, groups []string) bool
 	// OnAttempt 选到账号后、发出请求前回调（账号 ID、显示名、代理名），供网关把当前落点同步进在途实时视图。
@@ -272,6 +274,89 @@ func modelNotAvailable() error {
 	return &Error{Status: 404, Code: "model_not_available_for_account", Message: "可选账号的目录不包含这个模型"}
 }
 
+// 配额冷却默认窗口：hết credit (402) 冷却 1h（或到 RefreshAt，取较早者，最长 24h）；
+// 单模型额度不足 (429 quota_limited / 48713) 冷却 30m（或按上游 RetryAfter），瞬时限流维持短冷却。
+const (
+	quotaAccountCoolDefault = time.Hour
+	quotaModelCoolDefault   = 30 * time.Minute
+	quotaCoolMax            = 24 * time.Hour
+	quotaRateCoolDefault    = 30 * time.Second
+)
+
+func clampQuotaCool(d time.Duration) time.Duration {
+	if d <= 0 {
+		return 0
+	}
+	if d > quotaCoolMax {
+		return quotaCoolMax
+	}
+	return d
+}
+
+// knownQuotaExhausted 读取本地已缓存的额度快照：只有明确标记 Exceeded 才视为整号耗尽。
+// 有 RefreshAt（下次重置时间）时以 RefreshAt 为准；没有 RefreshAt 时快照只在 15 分钟内有效，
+// 避免用户线下充值后账号被一张旧快照永久挡在门外。
+func knownQuotaExhausted(a Account, now time.Time) bool {
+	if a.Quota == nil || a.Quota.Exceeded == nil || !*a.Quota.Exceeded {
+		return false
+	}
+	if !a.Quota.RefreshAt.IsZero() {
+		return now.Before(a.Quota.RefreshAt)
+	}
+	return now.Sub(a.Quota.FetchedAt) < 15*time.Minute
+}
+
+// accountQuotaCooled 报告整号是否处于配额冷却中（含本地快照 Exceeded 与运行时 quotaCoolUntil）。
+func accountQuotaCooled(a Account, rt *runtime, now time.Time) bool {
+	if now.Before(rt.quotaCoolUntil) {
+		return true
+	}
+	return knownQuotaExhausted(a, now)
+}
+
+// modelQuotaCooled 报告账号对指定原生模型是否处于单模型额度冷却中。
+func modelQuotaCooled(rt *runtime, model string, now time.Time) bool {
+	if len(rt.modelQuotaCool) == 0 || model == "" {
+		return false
+	}
+	until, ok := rt.modelQuotaCool[model]
+	return ok && now.Before(until)
+}
+
+// applyQuotaOrRetryCooldown 按错误类型写运行时冷却（调用方须持有 m.mu，now 为本次尝试开始时刻）。
+func applyQuotaOrRetryCooldown(rt *runtime, ue *Error, reqModel string, now time.Time) {
+	switch {
+	case ue.QuotaExhausted && ue.QuotaScope == "model":
+		d := quotaModelCoolDefault
+		if ue.RetryAfter > 0 {
+			d = clampQuotaCool(ue.RetryAfter)
+		}
+		if rt.modelQuotaCool == nil {
+			rt.modelQuotaCool = map[string]time.Time{}
+		}
+		until := now.Add(d)
+		if until.After(rt.modelQuotaCool[reqModel]) {
+			rt.modelQuotaCool[reqModel] = until
+		}
+	case ue.QuotaExhausted:
+		d := quotaAccountCoolDefault
+		if ue.RetryAfter > 0 {
+			d = clampQuotaCool(ue.RetryAfter)
+		}
+		if until := now.Add(d); until.After(rt.quotaCoolUntil) {
+			rt.quotaCoolUntil = until
+		}
+	default:
+		d := quotaRateCoolDefault
+		if ue.RetryAfter > 0 {
+			d = clampQuotaCool(ue.RetryAfter)
+		}
+		if until := now.Add(d); until.After(rt.coolUntil) {
+			rt.coolUntil = until
+		}
+	}
+}
+
 func accountBlocksModel(a Account, publicID string, includeAuto bool) bool {
 	if slices.ContainsFunc(a.BlockedModels, func(pattern string) bool { return glob.Match(pattern, publicID) }) {
 		return true
@@ -370,7 +455,7 @@ func (m *Manager) Availability(target, model string, allow func(string, []string
 		if a.Disabled || a.Paused || rt.blocked || !slices.Contains(a.Targets, target) {
 			continue
 		}
-		if accountBlocksModel(a, publicID, true) || now.Before(rt.coolUntil) {
+		if accountBlocksModel(a, publicID, true) || now.Before(rt.coolUntil) || accountQuotaCooled(a, rt, now) || modelQuotaCooled(rt, model, now) {
 			continue
 		}
 		catalog := rt.catalogs[target]
@@ -388,6 +473,13 @@ func (m *Manager) Availability(target, model string, allow func(string, []string
 	}
 	return AvailabilityNone
 }
+
+// authFailCooldown 对话返回 401 且按需续期/重发仍失败后的账号短冷却时长。
+// 只冷却到时间自愈（如上游短暂会话抖动），凭证刷新失败导致的停止派发由 rt.blocked 承担。
+const authFailCooldown = 5 * time.Minute
+
+// quotaExtraAttemptCap 单次请求内「因账号配额耗尽而追加尝试」的额外账号数上限（防御极端大池长时间串行尝试）。
+const quotaExtraAttemptCap = 32
 
 func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string]any) error) (Result, error) {
 	var result Result
@@ -448,6 +540,7 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 	defer release()
 	var lastErr error
 	forbiddenSkips := 0
+	quotaSkips := 0
 	maxAttempts := req.MaxRotate
 	for result.Attempts < maxAttempts {
 		if err := ctx.Err(); err != nil {
@@ -498,6 +591,7 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		waiting := false
 		modelMissing := false
 		modelBlockedOnly := false
+		quotaBlocked := false
 		groupsChanged := false
 		publicID := targets.Public(req.Target, req.Model)
 		for _, a := range m.data.Accounts {
@@ -522,7 +616,8 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 				modelBlockedOnly = true
 				continue
 			}
-			if !probing && now.Before(rt.coolUntil) {
+			if !probing && (now.Before(rt.coolUntil) || accountQuotaCooled(a, rt, now) || modelQuotaCooled(rt, req.Model, now)) {
+				quotaBlocked = quotaBlocked || accountQuotaCooled(a, rt, now) || modelQuotaCooled(rt, req.Model, now)
 				continue
 			}
 			catalog := rt.catalogs[req.Target]
@@ -580,6 +675,9 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 			if lastErr != nil {
 				return result, lastErr
 			}
+			if quotaBlocked {
+				return result, &Error{Status: http.StatusTooManyRequests, Code: "qwenwork_quota_limited", QuotaExhausted: true, QuotaScope: "model", Message: "可用账号当前额度不足或处于配额冷却中，请稍后重试"}
+			}
 			if modelBlockedOnly {
 				return result, &Error{Status: 400, Code: "model_unavailable", Message: "可用账号均已屏蔽或无权使用该模型"}
 			}
@@ -597,6 +695,14 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		m.mu.Unlock()
 		tried[a.ID] = true
 		models, err := m.Models(ctx, a.ID, req.Target, false)
+		if isAuthFailure(err) && !probing && ctx.Err() == nil {
+			// 目录接口 401：token 可能被提前吊销而本地未到期，先强制续期再重拉一次目录。
+			if _, rerr := m.credentialWithRefresh(ctx, a.ID, req.Target, true); rerr == nil {
+				models, err = m.Models(ctx, a.ID, req.Target, true)
+			} else if rerr != nil && isAuthFailure(rerr) {
+				err = rerr
+			}
+		}
 		var md Model
 		if err == nil {
 			index := slices.IndexFunc(models, func(v Model) bool { return v.ID == req.Model })
@@ -646,28 +752,32 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		if err == nil {
 			err = checkDispatch()
 			routed = context.WithValue(routed, dispatchCheckKey{}, checkDispatch)
-			routed = context.WithValue(routed, credentialRefreshKey{}, func(rctx context.Context) (Credential, error) {
-				return m.credential(rctx, a.ID, req.Target)
-			})
+			routed = context.WithValue(routed, credentialRefreshKey{}, credentialRefreshFunc(func(rctx context.Context, force bool, usedToken string) (Credential, error) {
+				if !force {
+					return m.credential(rctx, a.ID, req.Target)
+				}
+				return m.refreshAfter401(rctx, a.ID, req.Target, usedToken)
+			}))
 		}
 		upstreamSession := uuid.NewString()
 		if req.Session != "" && binding.AccountID == a.ID && now.Before(binding.ExpiresAt) {
 			upstreamSession = binding.SessionID
 		}
-		finished := false
-		result.Started = false
-		result.TokensKnown = false
-		result.PromptTokens = 0
-		result.CompletionTokens = 0
-		result.Charge, result.ChargeKnown, result.Unit = 0, false, ""
-		meter := requestMeter{target: req.Target}
-		if err == nil {
+		// 单个账号内的执行尝试：适配器内若已自行刷新并输出帧，外部必须尊重已输出内容，绝不重发。
+		runChat := func(c Credential) error {
+			finished := false
+			result.Started = false
+			result.TokensKnown = false
+			result.PromptTokens = 0
+			result.CompletionTokens = 0
+			result.Charge, result.ChargeKnown, result.Unit = 0, false, ""
+			meter := requestMeter{target: req.Target}
 			late := &lateCreditSlot{}
 			chatCtx := context.WithValue(routed, lateCreditKey{}, late)
 			if req.TurnKey != "" {
 				chatCtx = context.WithValue(chatCtx, turnKeyCtxKey{}, req.TurnKey)
 			}
-			err = m.adapters[strings.Split(req.Target, ":")[0]].Chat(chatCtx, req.Target, credential, md, req.Body, upstreamSession, func(frame map[string]any) error {
+			err := m.adapters[strings.Split(req.Target, ":")[0]].Chat(chatCtx, req.Target, c, md, req.Body, upstreamSession, func(frame map[string]any) error {
 				u := object(frame["usage"])
 				if u != nil {
 					if err := meter.observe(u); err != nil {
@@ -736,28 +846,58 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 			if err == nil && !result.ChargeKnown && late.poll != nil {
 				result.LateCredit = late.poll
 			}
+			return err
 		}
+		if err == nil {
+			err = runChat(credential)
+			if isAuthFailure(err) && !result.Started && !isDispatchedError(err) && ctx.Err() == nil {
+				// 上游明确拒绝当前 token：先单飞强制续期一次并在原号重发（对齐 WorkBuddy RefreshAfter401）。
+				// 若并发请求已刷新出别的 token，refreshAfter401 会直接复用新 token。
+				if fresh, rerr := m.refreshAfter401(ctx, a.ID, req.Target, credential.AccessToken); rerr == nil && fresh.AccessToken != "" {
+					credential = fresh
+					err = runChat(credential)
+				}
+			}
+		}
+		authRejected := isAuthFailure(err) && !result.Started && !isDispatchedError(err)
 		routeFailure := upstream.IsRouteError(err)
 		var upstreamErr *Error
-		var dispatched *dispatchedError
-		isDispatched := errors.As(err, &dispatched)
+		isDispatched := isDispatchedError(err)
 		if isDispatched {
 			result.Dispatched = true
 		}
 		modelForbidden := errors.As(err, &upstreamErr) && upstreamErr.ModelForbidden && !result.Started && !isDispatched
 		retry := errors.As(err, &upstreamErr) && upstreamErr.Retry
+		// 鉴权失败且确定未产生上游回复/计费会话时，本次请求需要换号（绝不因单号 401 放弃整个会话）。
+		rotateForAuth := authRejected && !result.Started && !isDispatched && (probing || ctx.Err() == nil)
+		quotaFailed := errors.As(err, &upstreamErr) && upstreamErr.QuotaExhausted && !result.Started && !isDispatched
+		rotateForQuota := quotaFailed && (probing || ctx.Err() == nil)
+		// 绑定正指向本号、且本次失败属于账号自身不可用（鉴权失败、整号配额耗尽或单模型配额耗尽）时，解除旧绑定；
+		// 不碰 partial stream / 已派发会话的绑定。
+		unbindBroken := req.Session != "" && err != nil && binding.AccountID == a.ID && (authRejected || quotaFailed)
 		m.mu.Lock()
 		if err != nil {
 			rt.lastError = err.Error()
-			if modelForbidden {
+			switch {
+			case modelForbidden:
 				m.recordAutoBlockedModelLocked(a.ID, publicID, upstreamErr.InternalReason)
-			} else if retry && !routeFailure {
-				rt.coolUntil = time.Now().Add(30 * time.Second)
+			case rotateForAuth:
+				// 401 的号短冷却 5 分钟，避免未绑定的新会话立刻又撞上来（MaaS 会话缓存也可能尚未过期）。
+				rt.coolUntil = time.Now().Add(authFailCooldown)
+			case quotaFailed:
+				applyQuotaOrRetryCooldown(rt, upstreamErr, req.Model, now)
+			case retry && !routeFailure && upstreamErr != nil:
+				applyQuotaOrRetryCooldown(rt, upstreamErr, req.Model, now)
 			}
 		} else {
 			rt.lastError = ""
 			if probing || !rt.coolUntil.After(now) {
 				rt.coolUntil = time.Time{}
+			}
+			// 本模型调用成功说明额度已恢复（如上游刚结算/重置），清理该模型的额度冷却；
+			// 整号 quotaCoolUntil 若尚未来自真实快照过期前仍保留，除非快照明确恢复（Quota() 成功时清除）。
+			if rt.modelQuotaCool != nil {
+				delete(rt.modelQuotaCool, req.Model)
 			}
 			if probing {
 				m.clearAutoBlockedModelLocked(a.ID, publicID)
@@ -778,6 +918,9 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 		if err == nil && req.Session != "" {
 			entry.BindingKey = bindingKey
 			entry.Binding = &Binding{Epoch: a.BindingEpoch, AccountID: a.ID, SessionID: upstreamSession, ExpiresAt: time.Now().Add(24 * time.Hour)}
+		} else if unbindBroken {
+			entry.BindingClearKey = bindingKey
+			binding = Binding{}
 		}
 		saveErr := m.recordAttempt(entry)
 		release()
@@ -819,6 +962,21 @@ func (m *Manager) Execute(ctx context.Context, req Request, emit func(map[string
 				forbiddenSkips++
 				maxAttempts++
 			}
+			lastErr = err
+			continue
+		}
+		if rotateForQuota && !probing {
+			// 额度耗尽是按账号各自的属性（与请求内容无关）：在轮换预算外按池内候选总数放宽尝试上限，
+			// 确保不会被 MaxRotate=3 截断而漏掉后面还没试过的健康账号；tried 保证每个账号最多试一次，绝不死循环。
+			if quotaSkips < quotaExtraAttemptCap {
+				quotaSkips++
+				maxAttempts++
+			}
+			lastErr = err
+			continue
+		}
+		if rotateForAuth && !probing {
+			// 上游明确拒绝登录态（401）：换其他可用账号继续（遵守 MaxRotate 预算）；旧会话绑定已在上方解除。
 			lastErr = err
 			continue
 		}

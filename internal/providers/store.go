@@ -181,11 +181,15 @@ type state struct {
 }
 
 type runtime struct {
-	refresh            sync.Mutex
-	importing          bool
-	blocked            bool
-	inFlight           int
-	coolUntil          time.Time
+	refresh   sync.Mutex
+	importing bool
+	blocked   bool
+	inFlight  int
+	coolUntil time.Time
+	// quotaCoolUntil 整号积分/余额耗尽冷却截止（独立于通用 30s 推理冷却，成功跑其他模型不会误清）。
+	quotaCoolUntil time.Time
+	// modelQuotaCool 按原生模型 ID 记录「该模型额度不足/套餐暂不可用」的冷却截止时间。
+	modelQuotaCool     map[string]time.Time
 	lastUsed           time.Time
 	catalogs           map[string]modelCatalog
 	catalogRequest     uint64
@@ -810,6 +814,8 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 			}
 			clear(rt.catalogs)
 			rt.coolUntil = time.Time{}
+			rt.quotaCoolUntil = time.Time{}
+			rt.modelQuotaCool = nil
 			reprobe = a.ProxyID
 			return m.finishImportLocked(id, rt)
 		}
@@ -828,6 +834,7 @@ func (m *Manager) Import(ctx context.Context, in AccountInput) (string, error) {
 		return "", err
 	}
 	rt := newRuntime()
+	// 合并新凭证或新增平台目标后清空旧 quota 冷却，让账号按新凭证重新参与选号。
 	m.running[id] = rt
 	reprobe = a.ProxyID
 	return m.finishImportLocked(id, rt)
@@ -951,6 +958,8 @@ func (m *Manager) update(id string, edit func(*Account) error, remove, recover b
 				delete(m.running, id)
 			} else if recover {
 				m.running[id].coolUntil = time.Time{}
+				m.running[id].quotaCoolUntil = time.Time{}
+				m.running[id].modelQuotaCool = nil
 				m.running[id].lastError = ""
 			}
 			m.wakeLocked()
@@ -962,6 +971,31 @@ func (m *Manager) update(id string, edit func(*Account) error, remove, recover b
 func (m *Manager) wakeLocked() { close(m.changed); m.changed = make(chan struct{}) }
 
 func (m *Manager) credential(ctx context.Context, id, target string) (Credential, error) {
+	return m.credentialWithRefresh(ctx, id, target, false)
+}
+
+// refreshAfter401 收到上游 401 后按需续期：若当前库内 AccessToken 已不同于本次失败所用的 usedToken
+// （其他并发请求已刷新），直接复用新令牌，不重复消耗一次性 refresh_token。
+func (m *Manager) refreshAfter401(ctx context.Context, id, target, usedToken string) (Credential, error) {
+	m.mu.Lock()
+	cur := ""
+	for _, a := range m.data.Accounts {
+		if a.ID == id {
+			cur = a.Credential.AccessToken
+			break
+		}
+	}
+	m.mu.Unlock()
+	if cur != "" && usedToken != "" && cur != usedToken {
+		return m.credential(ctx, id, target)
+	}
+	return m.credentialWithRefresh(ctx, id, target, true)
+}
+
+// credentialWithRefresh 取账号凭证；forceRefresh=true 时即使本地 ExpiresAt 未到期也强制刷新一次
+// （上游对话已明确返回 401 时兜底），并复用防重放保护：并发请求只会触发一次刷新，
+// 若并发请求已刷新出新令牌则直接复用；刚刷新出的令牌若仍 401 由调用方按 usedToken 判断跳过。
+func (m *Manager) credentialWithRefresh(ctx context.Context, id, target string, forceRefresh bool) (Credential, error) {
 	m.mu.Lock()
 	rt := m.running[id]
 	m.mu.Unlock()
@@ -1016,7 +1050,7 @@ func (m *Manager) credential(ctx context.Context, id, target string) (Credential
 		m.mu.Unlock()
 		c = withMachine
 	}
-	if c.AccessToken != "" && (c.ExpiresAt == 0 || c.ExpiresAt > time.Now().Add(5*time.Minute).Unix()) {
+	if !forceRefresh && c.AccessToken != "" && (c.ExpiresAt == 0 || c.ExpiresAt > time.Now().Add(5*time.Minute).Unix()) {
 		return c, nil
 	}
 	// 企业 IAM 或无 refresh_token 的小浣熊凭证不可自动刷新，直接报错而不落盘 .refresh- 保护文件。
@@ -1067,6 +1101,20 @@ func (m *Manager) credential(ctx context.Context, id, target string) (Credential
 		}
 	}
 	return Credential{}, os.ErrNotExist
+}
+
+// isAuthFailure 判断错误是否表示登录态/令牌被上游拒绝（区别于 403 套餐权限或 ModelForbidden）。
+func isAuthFailure(err error) bool {
+	var ue *Error
+	if !errors.As(err, &ue) || ue.ModelForbidden {
+		return false
+	}
+	return ue.Status == http.StatusUnauthorized || ue.Code == "105" || ue.Code == "qwenwork_auth_expired"
+}
+
+func isDispatchedError(err error) bool {
+	var d *dispatchedError
+	return errors.As(err, &d)
 }
 
 func (m *Manager) Models(ctx context.Context, id, target string, force bool) ([]Model, error) {

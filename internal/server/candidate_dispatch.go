@@ -367,15 +367,18 @@ func (h *Handler) classifyCandidateTier(ctx context.Context, live livecfg.Snapsh
 }
 
 // shouldAbortCandidateFallback 判断当前未提交的错误是否属于「换备选模型也无效或不应继续放大」的止损场景。
+// 客户端自身鉴权 401（invalid_api_key 等）立即止损；上游账号登录态失效 401（qwenwork_auth_expired）允许顺延其他候选。
 func shouldAbortCandidateFallback(ctx context.Context, cw *candidateWriter, remaining []plannedCandidate) bool {
 	if ctx.Err() != nil {
 		return true
 	}
 	status := cw.statusCode()
-	if status == http.StatusUnauthorized {
-		return true
-	}
 	code, msg := parseBufferedErrorCode(cw.buf.Bytes())
+	if status == http.StatusUnauthorized {
+		// 上游账号登录态失效（401，如 qwenwork_auth_expired）只是单个账号死亡，应允许顺延候选模型；
+		// 客户端密钥自身鉴权失败在 withAuth 阶段已拦截，不会走到这里。
+		return code != "qwenwork_auth_expired"
+	}
 	switch code {
 	case "bad_params", "prompt_too_long", "image_invalid", "content_blocked",
 		"upstream_timeout", "upstream_parse", "stream_error", "provider_parse",

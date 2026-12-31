@@ -1446,7 +1446,11 @@ func qwenworkConsume(ed qwenworkEdition, ctx context.Context, resp *http.Respons
 		case string:
 			body["message"] = v
 		}
-		return qwenworkFailure(ed, status, body)
+		qerr := qwenworkFailure(ed, status, body)
+		if qerr.RetryAfter <= 0 {
+			qerr.RetryAfter = parseRetryAfterHeader(resp.Header.Get("retry-after"))
+		}
+		return qerr
 	}
 	out := qwenworkNewOutput(model, thinking)
 	done := false
