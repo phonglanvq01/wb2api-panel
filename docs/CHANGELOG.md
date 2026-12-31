@@ -8,6 +8,24 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.17.0-beta.5] - 2026-12-31
+
+Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.4`. Fixes platform session stickiness getting pinned to dead or quota-exhausted accounts (QwenWork and other non-WorkBuddy platforms) and syncs upstream to `1a3bc36` (`1.16.3-beta.1`). Includes token-refresh/session-isolation and pool cooldown changes that have only been tested against local mock upstreams (real-account online verification not yet confirmed); `state.json` gains an optional `credits_frac` field (defaults to `0` for old data), and account credentials, API keys and logs are preserved as-is.
+
+### Added
+
+- Synced upstream to `1a3bc36` (`1.16.3-beta.1`): account status exposes `credits_estimated` (real-time credit balance estimated by subtracting local fractional `usage.credit` deductions from the last fetched balance) and model rate-limit rows expose `reset_at`; the panel shows credit balances to two decimals and model rate-limit / model lock rows display the upstream reset time with its remaining countdown.
+
+### Changed
+
+- Synced upstream to `1a3bc36` (`1.16.3-beta.1`): reduces repeated JSON scanning and regex prechecks on long-context chat requests (linear ASCII fingerprint precheck, merged `ensureConsoleSystem` pass, in-place `gjson` `rewriteModel` replacement, and unescaped session string fast paths). Only benchmarked locally so far (multi-environment online performance not confirmed).
+
+### Fixed
+
+- Platform accounts (QwenWork COSY / MaaS, Qoder, Trae, Raccoon) whose upstream session dies with HTTP 401 (e.g. `qwenwork_auth_expired`) no longer pin a conversation to that dead account for 24 hours: when the failure happens before any output or billable session is created, the gateway first forces one credential refresh on that account and retries in place (reusing tokens already refreshed by concurrent requests); if it still fails, it cools the account down for 5 minutes (or applies refresh protection if the refresh endpoint itself rejected the credentials, until re-imported), clears the stale session binding (persisted in the activity ledger so restarts do not restore it) and rotates to another healthy account within the rotation budget. Multi-candidate model routes also fall through on upstream 401 `qwenwork_auth_expired` instead of aborting. Liveness probes and partially streamed responses never rotate or replay.
+- Quota exhaustion on platform accounts no longer behaves like a generic 30-second retry failure: account-wide insufficient credits (`balance_insufficient` 402, credit codes `110` / `116`–`119` / `122` / `402`, or insufficient-balance messages) get a dedicated 1-hour account quota cooldown (or `retryAfterSeconds` / `Retry-After`, capped at 24h), unbind the session and rotate to other accounts beyond the default 3-attempt `MaxRotate` limit (up to 32 extra untried accounts per request, each account tried at most once). Per-model quota limits (`qwenwork_quota_limited` or QwenWork international code `48713`) now only cool that specific model on that account (default 30 minutes, or `retryAfterSeconds`) instead of permanently writing the model into `auto_blocked_models` — other models on the same account keep working. Accounts already known to be over quota (cached `exceeded=true` snapshot before `refresh_at`, or within 15 minutes when no reset time is known) or in quota cooldown are skipped during selection with zero upstream requests, and refreshing quota via "check quota" clears the cooldown as soon as quota recovers or the reset time arrives.
+- Synced upstream to `1a3bc36` (`1.16.3-beta.1`): model catalog refreshes (scheduled CN/global, enterprise catalogs, `/v1/models` and `/panel/api/models`) encountering `12153` session revocation now disable the offending account immediately and rotate to another healthy account instead of swallowing the error and retrying the revoked `refresh_token` every minute; the same revoked `refresh_token` is permanently blocked from automatic on-demand refresh until re-login issues a new one. Model-level rate limits such as `6004` with an upstream reset time now cool until that reset wall-clock time (no longer truncated by `cooldown.soft_rate_max`, with a 7-day safety ceiling only for extreme values), and `credit_floor` evaluates real-time estimated balances with a 30-second throttled cloud balance refresh when estimated credits drop below the floor.
+
 ## [1.17.0-beta.4] - 2026-12-31
 
 Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.3`. Adds QwenWork image input, one-click platform quota refresh and fixes for live routing and the models page; no configuration changes are needed after upgrading.
