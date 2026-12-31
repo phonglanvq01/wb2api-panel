@@ -8,6 +8,20 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.17.0-beta.3] - 2026-12-31
+
+Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.2`. Adds full platform account management to the `/agent/*` API; no configuration changes are needed after upgrading.
+
+### Added
+
+- `POST /agent/accounts/import` now accepts platform account records (`target` + `credential`) for QwenWork, Trae, Qoder and Raccoon and routes them to the platform account store (`data/providers.json`); WorkBuddy and platform accounts can be mixed in one batch and successful platform imports are returned in `platform_accounts` with their `account_id`.
+- New `/agent/providers/*` endpoints for external agents using the agent key: platform account list (`GET /agent/providers/accounts`), single account, platform-only import, quota refresh (`?force=1`), single and batch check, liveness test, daily check-in, model catalog, partial settings update, account actions (pause / resume / disable / revive / priority / groups / block models / proxy / remove), per-account proxy bind/unbind, single and bulk delete, Raccoon mobile reward claim and the platform usage ledger.
+- `GET /agent/status` now includes a `providers` block with platform account counters (`null` when platform account management is disabled).
+
+### Changed
+
+- `docs/agent-api.md` documents the platform account object, every `/agent/providers/*` endpoint and the storage split (`auths/workbuddy-<uid>.json` for WorkBuddy vs `data/providers.json` for platform accounts); the README documentation index was updated to match.
+
 ## [1.17.0-beta.2] - 2026-12-30
 
 Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.1`. Adds the QwenWork (千问办公) CN and international providers as experimental channels; no configuration changes are needed after upgrading.
