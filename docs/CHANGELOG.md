@@ -8,6 +8,24 @@ This file records user-facing changes for each release, following the format of 
 
 Entries are grouped under "Added / Changed / Deprecated / Removed / Fixed / Security". The panel's update notice reads this file; see [Releases and version numbers](releasing.md) for release rules.
 
+## [1.17.0-beta.4] - 2026-12-31
+
+Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.3`. Adds QwenWork image input, one-click platform quota refresh and fixes for live routing and the models page; no configuration changes are needed after upgrading.
+
+### Added
+
+- QwenWork (`qwenwork:cn` / `qwenwork:global`) accepts OpenAI `image_url` content parts (a `data:image/…` URL or an HTTP(S) URL): the COSY channel keeps them in the `image_url` part and the international MaaS channel forwards them as-is to `/v1/chat/completions` or `/v1/messages`; images inside OpenAI `role: tool` results are forwarded to international MaaS models while COSY models (QwenWork CN and the international qwork models) reject them with 400, and audio, file or other multimodal parts return 400. Trae, Qoder and Raccoon stay text-only. Image inference with a real account has not been verified yet.
+- The platform account header gains a "check quota" button that force-refreshes the official quota for every filtered platform account, writes back the snapshot and reports per-account failures; `POST /panel/api/providers/batch` accepts the `quota` action.
+
+### Changed
+
+- `qwenwork.liveness_enabled=false` now stops every QwenWork liveness check: scheduled liveness, cooling probes and manual single / bulk liveness in the panel and the `/agent/*` API are all rejected without any upstream request, while other platforms are unaffected; the config label and docs match.
+
+### Fixed
+
+- Live routing now shows the model and the chosen account for in-flight platform (QwenWork, Trae, Qoder, Raccoon) requests instead of "Unknown model" / "Unknown account": the account is synced as soon as it is picked (and on each retry rotation), multi-candidate model routes show the current hop while running, and requests rejected early (a key not allowed to use the target, or a Claude Code / Codex bridge failure before dispatch) keep their model name in the request log and flow map.
+- The Models & tiers page no longer queries the upstream model catalog on entering: the catalog is fetched only when pressing "Fetch models" / "Fetch again" and reused for the rest of the session (other pages' model pickers share the same cache); the liveness dialog hints follow the same state.
+
 ## [1.17.0-beta.3] - 2026-12-31
 
 Prerelease beta (English UI fork), backwards-compatible with `1.17.0-beta.2`. Adds full platform account management to the `/agent/*` API; no configuration changes are needed after upgrading.
