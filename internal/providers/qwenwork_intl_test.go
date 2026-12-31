@@ -478,6 +478,40 @@ func TestQwenWorkMaasChat(t *testing.T) {
 	}
 }
 
+func TestQwenWorkMaasChatKeepsImageParts(t *testing.T) {
+	var chatBody map[string]any
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/api/desktop-sessions":
+			fmt.Fprintf(w, `{"code":0,"data":{"access_token":"maas-tok","base_url":"https://api1.qwenwork.ai","session_id":"conv-img","expires_at_ms":%d,"ttl_ms":7200000}}`, time.Now().Add(2*time.Hour).UnixMilli())
+		case "/v1/chat/completions":
+			_ = json.NewDecoder(r.Body).Decode(&chatBody)
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"kimi-k3.1-pro\",\"choices\":[{\"index\":0,\"delta\":{\"role\":\"assistant\",\"content\":\"ok\"},\"finish_reason\":null}]}\n\n")
+			fmt.Fprint(w, "data: {\"id\":\"c1\",\"object\":\"chat.completion.chunk\",\"created\":1,\"model\":\"kimi-k3.1-pro\",\"choices\":[{\"index\":0,\"delta\":{},\"finish_reason\":\"stop\"}]}\n\n")
+			fmt.Fprint(w, "data: [DONE]\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+	adapter := &QwenWork{HTTP: backend.Client(), Base: backend.URL, Site: backend.URL}
+	model := Model{ID: "kimi-k3.1-pro", Native: map[string]any{"key": "kimi-k3.1-pro", "channel": "maas", "format": "openai/chat-completions", "is_vl": true, "supportsImages": true}}
+	body := `{"model":"kimi-k3.1-pro","messages":[{"role":"user","content":[{"type":"text","text":"看看这张图"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`
+	if err := adapter.Chat(context.Background(), "qwenwork:global", Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}, model, []byte(body), "conv-img", func(map[string]any) error { return nil }); err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := chatBody["messages"].([]any)
+	if len(messages) != 1 {
+		t.Fatalf("MaaS 消息数异常: %v", chatBody["messages"])
+	}
+	parts, _ := object(messages[0])["content"].([]any)
+	if len(parts) != 2 || text(object(parts[0])["text"]) != "看看这张图" ||
+		text(object(parts[1])["type"]) != "image_url" || text(object(object(parts[1])["image_url"])["url"]) != "https://example.com/a.png" {
+		t.Fatalf("MaaS 未原样保留图片段: %v", parts)
+	}
+}
+
 func TestQwenWorkMaasAnthropicFormat(t *testing.T) {
 	var msgHeaders http.Header
 	var msgBody map[string]any

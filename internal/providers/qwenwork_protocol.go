@@ -102,6 +102,25 @@ func qwenworkTextContent(content any) string {
 	return ""
 }
 
+// qwenworkImageURL 取 OpenAI 形态 image_url 段的地址：image_url 可以是字符串或 {url: ...} 对象。
+func qwenworkImageURL(part map[string]any) string {
+	if s, ok := part["image_url"].(string); ok {
+		return s
+	}
+	if nested := object(part["image_url"]); nested != nil {
+		if s, ok := nested["url"].(string); ok {
+			return s
+		}
+	}
+	return ""
+}
+
+// qwenworkValidImageURL 判断图片地址是否为支持的 data URL 或 HTTP(S) 地址。
+func qwenworkValidImageURL(url string) bool {
+	return url != "" && !qwenworkIsControl(url) &&
+		(strings.HasPrefix(url, "data:image/") || strings.HasPrefix(url, "https://") || strings.HasPrefix(url, "http://"))
+}
+
 func qwenworkReasoningText(row map[string]any) string {
 	for _, key := range []string{"reasoning_content", "reasoning"} {
 		if s, ok := row[key].(string); ok && strings.TrimSpace(s) != "" {
@@ -182,16 +201,7 @@ func qwenworkNormalizeMessages(ed qwenworkEdition, body map[string]any) ([]any, 
 			}
 			for _, imageAny := range images {
 				image := object(imageAny)
-				url := ""
-				if s, ok := image["image_url"].(string); ok {
-					url = s
-				} else if nested := object(image["image_url"]); nested != nil {
-					if s, ok := nested["url"].(string); ok {
-						url = s
-					}
-				}
-				if url == "" || qwenworkIsControl(url) ||
-					!strings.HasPrefix(url, "data:image/") && !strings.HasPrefix(url, "https://") && !strings.HasPrefix(url, "http://") {
+				if !qwenworkValidImageURL(qwenworkImageURL(image)) {
 					return nil, &Error{Status: 400, Code: "invalid_request", Message: "千问办公 只接受图片 data URL 或 HTTP 图片地址"}
 				}
 				parts = append(parts, map[string]any{"type": "image_url", "image_url": image["image_url"]})
@@ -256,6 +266,14 @@ func qwenworkNormalizeMessages(ed qwenworkEdition, body map[string]any) ([]any, 
 				}
 			} else if id == "" || len(id) > 512 || qwenworkIsControl(id) {
 				return nil, &Error{Status: 400, Code: "invalid_request", Message: "千问办公工具结果缺少有效调用标识"}
+			}
+			if parts, ok := row["content"].([]any); ok {
+				for _, partAny := range parts {
+					part := object(partAny)
+					if part != nil && text(part["type"]) != "text" {
+						return nil, &Error{Status: 400, Code: "invalid_request", Message: "千问办公 工具结果仅支持文本内容，不支持图片或其他多模态内容"}
+					}
+				}
 			}
 			messages = append(messages, map[string]any{"role": "tool", "tool_call_id": id, "content": qwenworkTextContent(row["content"])})
 		default:

@@ -231,6 +231,7 @@ func validateChat(target string, raw []byte) error {
 	if len(body.Messages) == 0 {
 		return errors.New("messages 不能为空")
 	}
+	qwenwork := targets.QwenWork(target)
 	for _, msg := range body.Messages {
 		if target == "traework:cn" && (msg.Role == "tool" || len(msg.ToolCalls) > 0 || len(body.Tools) > 0) {
 			return errors.New("TraeWork 当前仅开放文本对话，请使用 Trae Code 或 Qoder 完成客户端工具调用")
@@ -240,7 +241,18 @@ func validateChat(target string, raw []byte) error {
 		case []any:
 			for _, part := range content {
 				p := object(part)
-				if text(p["type"]) != "text" {
+				kind := text(p["type"])
+				if kind == "image_url" && qwenwork {
+					// 千问办公的 COSY 与 MaaS 通道都按 OpenAI 形态携带 image_url，地址口径与 qwenworkNormalizeMessages 一致。
+					if !qwenworkValidImageURL(qwenworkImageURL(p)) {
+						return errors.New("千问办公 只接受图片 data URL 或 HTTP 图片地址")
+					}
+					continue
+				}
+				if kind != "text" {
+					if qwenwork {
+						return errors.New("千问办公仅支持文本和图片内容，不支持音频、文件等其他多模态内容")
+					}
 					return errors.New("该平台首期仅支持文本内容，不支持图片或其他多模态内容")
 				}
 				if _, ok := p["text"].(string); !ok {

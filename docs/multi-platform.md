@@ -16,14 +16,14 @@
 | `qoder:cn` | `qoder:cn:模型名` | 同上，使用国内 Qoder 线路 |
 | `qoder:global` | `qoder:global:模型名` | 同上，使用国际 Qoder 线路 |
 | `raccoon:cn` | `raccoon:cn:模型名` | 文本、思考（`raccoon_thinking_level`）、客户端工具调用和结果回传、多轮、三协议入口、SSE |
-| `qwenwork:cn` | `qwenwork:cn:模型名` | 文本、思考（目录声明档位）、客户端工具调用和结果回传、多轮、三协议入口、SSE |
+| `qwenwork:cn` | `qwenwork:cn:模型名` | 文本、图片（`image_url`，目录 `is_vl` 声明视觉）、思考（目录声明档位）、客户端工具调用和结果回传、多轮、三协议入口、SSE |
 | `qwenwork:global` | `qwenwork:global:模型名` | 同上；国际版另含桌面 chat-modes 的 MaaS 模型（openai/chat-completions 与 anthropic/messages 格式） |
 
 模型名从账号目录实时读取并缓存 30 分钟；面板「刷新模型」强制更新。没有静态模型列表兜底。目录中的模型能否实际调用、其工具能力及消耗哪类额度，仍需真实账号验收；协议测试通过不代表每个模型均已验收。
 
 千问办公走 `gateway.qwenwork.cn` 的 `agent_chat_generation` 对话接口，模型目录与对话请求使用 COSY 1.1.52 客户端身份签名（`qwork`／`qoder_work` 场景、客户端类型 6、机器类型 5），`Cosy-Clientip` 为账号机器编号；思考档位按目录 `thinking_config.enabled.efforts` 声明，不声明时按 `low`／`medium`／`xhigh` 回落。TraeWork 走 `solo_work_remote` Work 会话接口，Trae Code 走 `chat_v3` 对话接口。即使两通道共用同一份账号凭证，错误、限额或工具需求也不会使请求自动换到另一个产品。Qoder 国内和国际也不互相回落。Trae 国内版支持每日自动与手动签到；不支持图片、平台远程工具的对外暴露、Qoder 签到或新平台成长任务，不把图片内容静默删掉后发送。
 
-文本内容可以使用字符串或纯文本段数组。Qoder 会按顺序合并文本段，保持原有空白，并将同一文本填入消息历史、系统提示词和当前问题上下文；客户端工具结果同样保留。Messages 工具结果中的图片、文档等非文本段会在入口翻译前直接返回 400，避免翻译时丢失后仅发送剩余文字。
+文本内容可以使用字符串或纯文本段数组。Qoder 会按顺序合并文本段，保持原有空白，并将同一文本填入消息历史、系统提示词和当前问题上下文；客户端工具结果同样保留。千问办公接受 `image_url` 图片段（地址限 `data:image/…` 或 HTTP(S)）：user 消息的图片由 COSY 通道保留在 `image_url` 段、国际 MaaS 通道原样转发到 `/v1/chat/completions` 或 `/v1/messages`；OpenAI 入口下工具结果（`role:tool`）里的图片对国际 MaaS 模型原样转发，COSY 模型（`qwenwork:cn` 与 `qwenwork:global` 的 qwork 模型）返回 400（工具结果仅支持文本），音频、文件等其他多模态段返回 400。真实账号的图片推理尚未验收。Trae、Qoder、商汤小浣熊仍只接受纯文本，图片或其他非文本段返回 400。Messages／Responses 工具结果中的图片、文档等非文本段会在入口翻译前直接返回 400（候选链只保留 WorkBuddy），避免翻译时丢失后仅发送剩余文字；WorkBuddy 路径不拦截，Claude 入口的 `tool_result` 图片由翻译器转为紧随其后的 user 图片消息，Responses 入口的 `function_call_output` 图片进入 `role:tool` 的 content 数组后照原样发往上游。
 
 ## 添加账号
 

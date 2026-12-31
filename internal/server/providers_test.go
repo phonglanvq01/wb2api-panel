@@ -375,6 +375,205 @@ func TestProviderRejectsUnsupportedSourceContent(t *testing.T) {
 	}
 }
 
+// 千问办公（qwenwork:global）带图片请求：三协议入口都不再被「仅支持文本」拦截，
+// OpenAI 形态 image_url 转发到 MaaS /v1/chat/completions，Claude 入口的 image 块经翻译后
+// 以 image 块到达 anthropic/messages 模型的 MaaS 请求体。
+func TestQwenWorkImageAcceptedAcrossProtocols(t *testing.T) {
+	var mu sync.Mutex
+	var chatBodies, messageBodies []map[string]any
+	backend := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch r.URL.Path {
+		case "/algo/api/v2/model/list":
+			fmt.Fprint(w, `{"code":200,"qwork":[]}`)
+		case "/api/desktop/chat-modes":
+			fmt.Fprint(w, `{"code":0,"data":{"schema_version":2,"catalog":[{"key":"kimi-k3.1-pro","enable":true,"format":"openai/chat-completions","is_vl":true,"display_name":"Kimi-K3.1-Pro"},{"key":"qwen4-max","enable":true,"format":"anthropic/messages","is_vl":true,"display_name":"Qwen4-Max"}]}}`)
+		case "/api/desktop-sessions":
+			var mint struct {
+				SessionID string `json:"session_id"`
+			}
+			_ = json.NewDecoder(r.Body).Decode(&mint)
+			if mint.SessionID == "" {
+				mint.SessionID = "conv-1"
+			}
+			fmt.Fprintf(w, `{"code":0,"data":{"access_token":"maas-tok","base_url":"https://api1.qwenwork.ai","session_id":%q,"expires_at_ms":%d,"ttl_ms":7200000}}`, mint.SessionID, time.Now().Add(2*time.Hour).UnixMilli())
+		case "/v1/chat/completions":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			chatBodies = append(chatBodies, body)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, chunk(`{"role":"assistant","content":"hello"}`, "")+chunk(`{}`, "stop")+usageTail)
+		case "/v1/messages":
+			var body map[string]any
+			if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+				t.Error(err)
+			}
+			mu.Lock()
+			messageBodies = append(messageBodies, body)
+			mu.Unlock()
+			w.Header().Set("Content-Type", "text/event-stream")
+			fmt.Fprint(w, "event: message_start\ndata: {\"type\":\"message_start\",\"message\":{\"id\":\"msg_1\",\"type\":\"message\",\"role\":\"assistant\",\"model\":\"qwen4-max\",\"content\":[],\"stop_reason\":null,\"stop_sequence\":null,\"usage\":{\"input_tokens\":5,\"output_tokens\":1}}}\n\n")
+			fmt.Fprint(w, "event: content_block_start\ndata: {\"type\":\"content_block_start\",\"index\":0,\"content_block\":{\"type\":\"text\",\"text\":\"\"}}\n\n")
+			fmt.Fprint(w, "event: content_block_delta\ndata: {\"type\":\"content_block_delta\",\"index\":0,\"delta\":{\"type\":\"text_delta\",\"text\":\"hello\"}}\n\n")
+			fmt.Fprint(w, "event: content_block_stop\ndata: {\"type\":\"content_block_stop\",\"index\":0}\n\n")
+			fmt.Fprint(w, "event: message_delta\ndata: {\"type\":\"message_delta\",\"delta\":{\"stop_reason\":\"end_turn\",\"stop_sequence\":null},\"usage\":{\"output_tokens\":2}}\n\n")
+			fmt.Fprint(w, "event: message_stop\ndata: {\"type\":\"message_stop\"}\n\n")
+		default:
+			http.NotFound(w, r)
+		}
+	}))
+	defer backend.Close()
+	base, _ := url.Parse(backend.URL)
+	manager, err := providers.Open("", &http.Client{Transport: providerTransport{base: base}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := manager.Import(context.Background(), providers.AccountInput{Target: "qwenwork:global", Credential: providers.Credential{UID: "fixture", AccessToken: "fixture-token", MachineID: "m1", ExpiresAt: time.Now().Add(time.Hour).Unix()}}); err != nil {
+		t.Fatal(err)
+	}
+	h, keys, wbCalls := keyRig(t, "sk-admin")
+	h.cfg.Providers = manager
+	h.cfg.Live = livecfg.New(livecfg.Snapshot{APIKey: "sk-admin", QwenWorkEnabled: true})
+	key := createKey(t, keys, apikeys.Input{Name: "qwenwork 图片", Enabled: true, AllowedTargets: []string{"qwenwork:global"}, DefaultTarget: "qwenwork:global"})
+	bearer := "Bearer " + key.Secret
+
+	// 1. OpenAI 入口：image_url 原样转发到 MaaS /v1/chat/completions。
+	rec := post(h, "/v1/chat/completions", `{"model":"qwenwork:global:kimi-k3.1-pro","stream":false,"messages":[{"role":"user","content":[{"type":"text","text":"看看"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`, "Authorization", bearer)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("OpenAI 入口带图失败: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	openAIChat := chatBodies[len(chatBodies)-1]
+	mu.Unlock()
+	if !bodyHasImageURL(openAIChat, "https://example.com/a.png") {
+		t.Fatalf("MaaS 请求体未保留 image_url: %v", openAIChat)
+	}
+
+	// 2. Claude 入口：image 块经翻译后，anthropic/messages 模型的 MaaS 请求体保留 image 块。
+	rec = post(h, "/v1/messages", `{"model":"qwenwork:global:qwen4-max","max_tokens":64,"messages":[{"role":"user","content":[{"type":"text","text":"看看"},{"type":"image","source":{"type":"base64","media_type":"image/png","data":"AA=="}}]}]}`, "Authorization", bearer)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("Claude 入口带图失败: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	claudeMsg := messageBodies[len(messageBodies)-1]
+	mu.Unlock()
+	if !bodyHasImageBlock(claudeMsg) {
+		t.Fatalf("MaaS /v1/messages 请求体未保留 image 块: %v", claudeMsg)
+	}
+
+	// 3. Responses 入口：input_image 经翻译后转发到 MaaS /v1/chat/completions。
+	rec = post(h, "/v1/responses", `{"model":"qwenwork:global:kimi-k3.1-pro","stream":false,"input":[{"role":"user","content":[{"type":"input_text","text":"看看"},{"type":"input_image","image_url":"https://example.com/b.png"}]}]}`, "Authorization", bearer)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("Responses 入口带图失败: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	responsesChat := chatBodies[len(chatBodies)-1]
+	mu.Unlock()
+	if !bodyHasImageURL(responsesChat, "https://example.com/b.png") {
+		t.Fatalf("Responses 入口图片未转发: %v", responsesChat)
+	}
+
+	// 4. OpenAI 入口：role:tool 结果里的 image_url 对 MaaS 模型原样转发（与 WorkBuddy 路径一致）。
+	rec = post(h, "/v1/chat/completions", `{"model":"qwenwork:global:kimi-k3.1-pro","stream":false,"messages":[{"role":"user","content":"run"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"https://example.com/tool.png"}}]}]}`, "Authorization", bearer)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("OpenAI 入口工具结果带图失败: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	toolChat := chatBodies[len(chatBodies)-1]
+	mu.Unlock()
+	if !bodyHasImageURL(toolChat, "https://example.com/tool.png") {
+		t.Fatalf("MaaS 未保留工具结果图片: %v", toolChat)
+	}
+
+	// 5. OpenAI 入口 + anthropic/messages 模型：role:tool 的图片被翻成 tool_result 里的 image 块。
+	rec = post(h, "/v1/chat/completions", `{"model":"qwenwork:global:qwen4-max","stream":false,"messages":[{"role":"user","content":"run"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"data:image/png;base64,AA=="}}]}]}`, "Authorization", bearer)
+	if rec.Code != 200 || !strings.Contains(rec.Body.String(), "hello") {
+		t.Fatalf("OpenAI 入口工具结果带图（anthropic 模型）失败: %d %s", rec.Code, rec.Body)
+	}
+	mu.Lock()
+	toolAnthropic := messageBodies[len(messageBodies)-1]
+	mu.Unlock()
+	if !bodyHasToolResultImageBlock(toolAnthropic) {
+		t.Fatalf("MaaS /v1/messages 工具结果未保留 image 块: %v", toolAnthropic)
+	}
+	if *wbCalls != 0 {
+		t.Fatalf("带图请求漏到 WorkBuddy: %d", *wbCalls)
+	}
+}
+
+func bodyHasToolResultImageBlock(body map[string]any) bool {
+	messages, _ := body["messages"].([]any)
+	for _, message := range messages {
+		row, _ := message.(map[string]any)
+		parts, _ := row["content"].([]any)
+		for _, part := range parts {
+			block, _ := part.(map[string]any)
+			if block["type"] != "tool_result" {
+				continue
+			}
+			results, _ := block["content"].([]any)
+			for _, result := range results {
+				item, _ := result.(map[string]any)
+				if item["type"] != "image" {
+					continue
+				}
+				source, _ := item["source"].(map[string]any)
+				if source["type"] == "base64" && source["media_type"] == "image/png" && source["data"] == "AA==" {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func bodyHasImageURL(body map[string]any, want string) bool {
+	messages, _ := body["messages"].([]any)
+	for _, message := range messages {
+		row, _ := message.(map[string]any)
+		parts, _ := row["content"].([]any)
+		for _, part := range parts {
+			item, _ := part.(map[string]any)
+			if item["type"] != "image_url" {
+				continue
+			}
+			switch v := item["image_url"].(type) {
+			case string:
+				if v == want {
+					return true
+				}
+			case map[string]any:
+				if v["url"] == want {
+					return true
+				}
+			}
+		}
+	}
+	return false
+}
+
+func bodyHasImageBlock(body map[string]any) bool {
+	messages, _ := body["messages"].([]any)
+	for _, message := range messages {
+		row, _ := message.(map[string]any)
+		parts, _ := row["content"].([]any)
+		for _, part := range parts {
+			item, _ := part.(map[string]any)
+			if item["type"] != "image" {
+				continue
+			}
+			source, _ := item["source"].(map[string]any)
+			if source["type"] == "base64" && source["media_type"] == "image/png" && source["data"] == "AA==" {
+				return true
+			}
+		}
+	}
+	return false
+}
+
 func TestProviderStreamCompletionAndFailureAccounting(t *testing.T) {
 	content := chunk(`{"role":"assistant","content":"partial"}`, "")
 	finish := chunk(`{}`, "stop")

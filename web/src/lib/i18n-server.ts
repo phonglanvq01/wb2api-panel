@@ -460,6 +460,8 @@ export const SERVER_EN: Record<string, string> = {
   "千问办公 tools 必须是数组": "QwenWork tools must be an array",
   "千问办公 只支持有效的函数工具定义": "QwenWork only supports valid function tool definitions",
   "千问办公 只接受图片 data URL 或 HTTP 图片地址": "QwenWork only accepts image data URLs or HTTP image URLs",
+  "千问办公 工具结果仅支持文本内容，不支持图片或其他多模态内容": "QwenWork tool results support text content only, not images or other multimodal content",
+  "千问办公仅支持文本和图片内容，不支持音频、文件等其他多模态内容": "QwenWork supports text and image content only, not audio, files, or other multimodal content",
   "千问办公请求体必须是 JSON 对象": "QwenWork request body must be a JSON object",
   "千问办公模型缺少上游标识": "QwenWork model lacks an upstream key",
   "千问办公模型缺少目录信息": "QwenWork model lacks catalog information",

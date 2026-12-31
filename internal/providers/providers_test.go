@@ -598,6 +598,37 @@ func TestUnsupportedContentAndWorkTools(t *testing.T) {
 	}
 }
 
+func TestQwenWorkAcceptsImageContent(t *testing.T) {
+	image := `{"messages":[{"role":"user","content":[{"type":"text","text":"看看"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}},{"type":"image_url","image_url":"data:image/png;base64,AA=="}]}]}`
+	for _, target := range []string{"qwenwork:cn", "qwenwork:global"} {
+		if err := validateChat(target, []byte(image)); err != nil {
+			t.Fatalf("%s 应接受 image_url 图片内容: %v", target, err)
+		}
+	}
+	for _, tc := range []struct{ name, body string }{
+		{"文件", `{"messages":[{"role":"user","content":[{"type":"file","file":{"filename":"a.pdf","file_data":"data:application/pdf;base64,AA=="}}]}]}`},
+		{"音频", `{"messages":[{"role":"user","content":[{"type":"input_audio","input_audio":{"data":"AA==","format":"wav"}}]}]}`},
+		{"非法图片地址", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"ftp://example.com/a.png"}}]}]}`},
+		{"空图片地址", `{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":""}}]}]}`},
+	} {
+		if err := validateChat("qwenwork:global", []byte(tc.body)); err == nil {
+			t.Fatalf("千问办公应拒绝%s", tc.name)
+		}
+	}
+	for _, target := range []string{"traecode:cn", "traework:cn", "qoder:cn", "raccoon:cn"} {
+		if err := validateChat(target, []byte(image)); err == nil {
+			t.Fatalf("%s 应继续拒绝图片内容", target)
+		}
+	}
+	toolImage := `{"messages":[{"role":"user","content":"run"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"https://example.com/tool.png"}}]}]}`
+	if err := validateChat("qwenwork:global", []byte(toolImage)); err != nil {
+		t.Fatalf("qwenwork:global 工具结果图片应由各通道决定是否支持: %v", err)
+	}
+	if err := validateChat("traecode:cn", []byte(toolImage)); err == nil {
+		t.Fatal("traecode:cn 应继续拒绝工具结果图片")
+	}
+}
+
 func TestProxyRequirementStopsEveryOperation(t *testing.T) {
 	manager, _ := testManager(t, "")
 	id := importFake(t, manager, "qoder:cn", "one")

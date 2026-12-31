@@ -127,7 +127,7 @@ Trae／Qoder／千问办公 对话会区分目录不匹配（404）、本地账�
 }
 ```
 
-非 WorkBuddy 多平台（Qoder / TraeWork / Trae Code / 商汤小浣熊）同样会返回 `meta` 对象、纯文本 `modalities`（`{"input": ["text"]}`）以及已从上游获取的上下文、输出上限与思考档位（如商汤小浣熊的 `raccoon_thinking` 映射为标准 `effort` 档位）；未知字段一律省略。
+非 WorkBuddy 多平台（Qoder / TraeWork / Trae Code / 商汤小浣熊）同样会返回 `meta` 对象、纯文本 `modalities`（`{"input": ["text"]}`）以及已从上游获取的上下文、输出上限与思考档位（如商汤小浣熊的 `raccoon_thinking` 映射为标准 `effort` 档位）；未知字段一律省略。千问办公按目录 `is_vl` 声明视觉：声明时返回 `supports_images` 与 `modalities: {"input": ["text", "image"]}`，并可接受 `image_url` 图片段。
 
 同名模型可走多个域时，裸名的视觉（`supports_images`、`modalities`）和思考档位（`reasoning_supported_efforts`、`reasoning_default_effort`、`can_disable_thinking`、`supported_reasoning_levels`）以及 `meta` 只声明各域共有的能力；任一可选域不支持图片时，裸名的 `modalities` 显式标为纯文本 `{"input": ["text"]}` 并省略 `supports_images`。要使用某个域特有的能力，可选对应的带前缀模型。
 
@@ -148,7 +148,7 @@ Claude Code、Codex 不配模型时发的是自家官方模型名（如 Claude C
 - 每条规则可映射单个 `"target"`，也可配置有序数组 `"targets"` 组成按顺序兜底的候选池；默认只改上游目录里没有的名字（目录里有的直通，规则写成 `*` 兜底也不会动到它）；若开启 `override_catalog: true`（面板规则行的「覆盖目录模型」开关），即使该模型已在目录里也会按规则锁定到目标渠道或有序候选池；
 - 从上往下找第一条匹配的规则，只认 `*` 通配，不区分大小写；当 `match` 中恰好有 1 个 `*` 时，目标中也可用 1 个 `*` 自动替换为匹配到的原始大小写子串（如 `trae:*` → `["traecode:cn:*", "cn:*"]` 自动剥离或重写前缀）；
 - 带 `cn:` / `global:` / `traework:cn:` / `qoder:cn:` 等显式已注册渠道前缀的请求，仅在规则自身的 `match` 也显式带已注册渠道前缀时才参与匹配，普通裸名规则不会改写；面板单号与定时测活始终跳过路由；
-- 多目标候选池在选号前自动跳过当前密钥无权（`allowed_targets` / 白名单 / 分组）、被隐藏或渠道禁用、以及协议能力不兼容（如图片请求跳过 Trae／Qoder／千问办公、客户端工具请求跳过 `traework:cn`、Claude Code 网关联网搜索跳过非 WorkBuddy 渠道）的候选，并优先挑选当前有空闲健康账号的候选，避免前一候选满载时干等排队；首包发出前若当前候选因限额（`6004`）、无权限（`11158` / `MODEL_PAID_CONFIRM_REQUIRED`）、目录缺失或上游 `5xx` 耗尽可用号，自动顺延下一候选（整次请求只记 1 条请求记录、客户端密钥最多记 1 次请求，跨候选总出站尝试封顶 6 次；首包已发出、请求体错误 `11101`、上下文超限 `11115` 或首包超时立即止损）；
+- 多目标候选池在选号前自动跳过当前密钥无权（`allowed_targets` / 白名单 / 分组）、被隐藏或渠道禁用、以及协议能力不兼容（如图片请求跳过 Trae／Qoder／商汤小浣熊、客户端工具请求跳过 `traework:cn`、Claude Code 网关联网搜索跳过非 WorkBuddy 渠道）的候选，并优先挑选当前有空闲健康账号的候选，避免前一候选满载时干等排队；首包发出前若当前候选因限额（`6004`）、无权限（`11158` / `MODEL_PAID_CONFIRM_REQUIRED`）、目录缺失或上游 `5xx` 耗尽可用号，自动顺延下一候选（整次请求只记 1 条请求记录、客户端密钥最多记 1 次请求，跨候选总出站尝试封顶 6 次；首包已发出、请求体错误 `11101`、上下文超限 `11115` 或首包超时立即止损）；
 - 不含 `*` 通配的精确规则，只要候选池中至少有一个目标在当前调用者的 `/v1/models` 结果里可见，就会以 `match` 作为 `id` 透出一条模型项（继承首个可见目标元数据并附带 `"routed_to": "<首个可见目标 ID>"`，可见候选超过 1 个时另附 `"routed_targets": [...]`），方便下游聚合网关直接拉取路由别名；
 - 有 WorkBuddy 账号但国内版目录拉不到时，非 `override_catalog` 规则保留原名直通，包括同时绑定 Trae／Qoder／千问办公 的部署；仅配置新平台账号时仍可用规则解析别名；
 - 命中时日志打一行 `model route <原名> -> <候选链>`；全部候选均不在已知目录里时，Claude Code / Codex 入口返回 404 并指出是哪条规则。

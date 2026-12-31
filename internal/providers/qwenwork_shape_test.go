@@ -328,3 +328,39 @@ func TestQwenWorkBuildPayloadShape(t *testing.T) {
 		t.Fatalf("非思考模型不应下发思考字段: %v think=%v", params, think)
 	}
 }
+
+func TestQwenWorkBuildPayloadKeepsImages(t *testing.T) {
+	cred := Credential{UID: "u1", AccessToken: "tok", MachineID: "m1"}
+	model := Model{ID: "M", Native: map[string]any{"key": "k", "source": "system", "format": "openai", "max_input_tokens": int64(131072)}}
+	decoded, err := qwenworkDecodeBody([]byte(`{"messages":[{"role":"user","content":[{"type":"text","text":"看看"},{"type":"image_url","image_url":{"url":"https://example.com/a.png"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	payload, _, err := qwenworkBuildPayload(qwenworkEditionFor("qwenwork:cn"), decoded, model, cred, "", "")
+	if err != nil {
+		t.Fatal(err)
+	}
+	messages, _ := payload["messages"].([]any)
+	if len(messages) != 1 {
+		t.Fatalf("消息数异常: %v", payload["messages"])
+	}
+	parts, _ := object(messages[0])["content"].([]any)
+	if len(parts) != 2 || text(object(parts[0])["type"]) != "text" || text(object(parts[1])["type"]) != "image_url" {
+		t.Fatalf("COSY 载荷未保留图片段: %v", parts)
+	}
+	bad, err := qwenworkDecodeBody([]byte(`{"messages":[{"role":"user","content":[{"type":"image_url","image_url":{"url":"ftp://example.com/a.png"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := qwenworkBuildPayload(qwenworkEditionFor("qwenwork:cn"), bad, model, cred, "", ""); err == nil {
+		t.Fatal("非法图片地址应被拒绝")
+	}
+	// COSY 通道的工具结果只接受文本：带图片的工具结果必须 400，不能静默丢掉图片后发送。
+	toolImage, err := qwenworkDecodeBody([]byte(`{"messages":[{"role":"user","content":"run"},{"role":"assistant","content":null,"tool_calls":[{"id":"call_1","type":"function","function":{"name":"shot","arguments":"{}"}}]},{"role":"tool","tool_call_id":"call_1","content":[{"type":"text","text":"done"},{"type":"image_url","image_url":{"url":"https://example.com/tool.png"}}]}]}`))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := qwenworkBuildPayload(qwenworkEditionFor("qwenwork:cn"), toolImage, model, cred, "", ""); err == nil || !strings.Contains(err.Error(), "工具结果仅支持文本内容") {
+		t.Fatalf("COSY 工具结果图片应被拒绝: %v", err)
+	}
+}
