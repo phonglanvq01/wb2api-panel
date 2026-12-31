@@ -242,12 +242,13 @@ export function useRecentRequests() {
 /** 模型目录（实时查上游）：用量页借它回填积分倍率，与模型页共用同一份缓存 */
 const fetchModels = () => api<{ models: Model[] | null; warnings?: string[] | null }>('models')
 
-/** 模型列表会实时查上游并刷新降级缓存：只在首次进入和手动「重新获取」时查 */
+/** 模型列表会实时查上游并刷新降级缓存：进页面不自动查，只在手动「重新获取」时 refetch（enabled: false，避免每次进模型页都打上游） */
 export function useModels() {
   return useQuery({
     queryKey: qk.models,
     queryFn: fetchModels,
     staleTime: Infinity,
+    enabled: false,
   })
 }
 

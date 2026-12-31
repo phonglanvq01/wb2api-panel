@@ -59,7 +59,7 @@ function Body({ a, onClose }: { a: Account; onClose: () => void }) {
     onError: (e) => toastError(e),
     onSettled: () => void qc.invalidateQueries({ queryKey: qk.overview }),
   })
-  const hint = models.isPending ? '正在拉模型目录…' : models.isError ? '模型目录拉不到，只能自动挑' : '自动挑：按积分倍率选这个号目录里最便宜的可用模型（已过滤禁用的模型）'
+  const hint = models.isFetching ? '正在拉模型目录…' : models.isError ? '模型目录拉不到，只能自动挑' : !models.data ? '还没获取模型目录，只能自动挑（到「模型与档位」页点「获取模型」后可选具体模型）' : '自动挑：按积分倍率选这个号目录里最便宜的可用模型（已过滤禁用的模型）'
 
   return (
     <>
@@ -183,13 +183,15 @@ function BatchLivenessBody({ accounts, busy, onClose, onSubmit }: {
     return hasCN && hasGlobal
   }, [accounts])
   const selected = model !== AUTO && options.some((o) => o.id === model) ? model : AUTO
-  const hint = models.isPending
+  const hint = models.isFetching
     ? '正在拉模型目录…'
     : models.isError
       ? '模型目录拉不到，只能按各号自动挑最便宜模型'
-      : hasMixedRealms
-        ? '自动挑：按积分倍率选每个号目录里最便宜的可用模型；当前包含国内版与国际版账号，指定单域模型时另一域会记为不通'
-        : '自动挑：按积分倍率选每个号目录里最便宜的可用模型（已过滤禁用的模型）；也可指定本批统一使用的测活模型'
+      : !models.data
+        ? '还没获取模型目录，只能按各号自动挑最便宜模型（到「模型与档位」页点「获取模型」后可选具体模型）'
+        : hasMixedRealms
+          ? '自动挑：按积分倍率选每个号目录里最便宜的可用模型；当前包含国内版与国际版账号，指定单域模型时另一域会记为不通'
+          : '自动挑：按积分倍率选每个号目录里最便宜的可用模型（已过滤禁用的模型）；也可指定本批统一使用的测活模型'
 
   return (
     <>
